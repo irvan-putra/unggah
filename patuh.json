@@ -1,0 +1,9 @@
+{
+  "comment": "Deliberate baseline change for unggah 1.1.5 (2026-11-29): the owner approved tindak-style self-update for every gallery app that publishes GitHub releases (review choice B, WhatsApp 2026-11-29 09:45). The updater adds REQUEST_INSTALL_PACKAGES so a downloaded update can be handed to the system installer; INTERNET was already declared. The two permissions below are the whole allowed set.",
+  "patuh_overrides": {
+    "permissions_baseline": [
+      "android.permission.INTERNET",
+      "android.permission.REQUEST_INSTALL_PACKAGES"
+    ]
+  }
+}

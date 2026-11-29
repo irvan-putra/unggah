@@ -10,6 +10,11 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
+    override fun onResume() {
+        super.onResume()
+        UpdatePrompt.check(this) // self-update offer (tindak-style); no-ops when no newer release
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
