@@ -16,14 +16,14 @@ permissions:
 
 jobs:
   source-gate:
-    uses: irvan-putra/patuh/.github/workflows/release-gate.yml@ac0d78d16832abb36a174177c1ed619da4953748
+    uses: irvan-putra/patuh/.github/workflows/release-gate.yml@86f4a5851ae1a0a8def8d9bf9a56760513b091df
     with:
       app: unggah
       published: false
 
   verify-live-release:
     if: github.event_name == 'workflow_dispatch'
-    uses: irvan-putra/patuh/.github/workflows/release-gate.yml@ac0d78d16832abb36a174177c1ed619da4953748
+    uses: irvan-putra/patuh/.github/workflows/release-gate.yml@86f4a5851ae1a0a8def8d9bf9a56760513b091df
     with:
       app: unggah
       published: true
