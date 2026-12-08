@@ -27,6 +27,8 @@ An Android (Kotlin) app that lets you push a ZIP file to a GitHub repo using rea
 
 The browser version lives in `site/` (https://vanipy.com/unggah/): same idea — pick a ZIP, see the exact diff against a branch, commit — but fully client-side, with GitHub App sign-in (web flow + PKCE, per-repo grants, token in tab memory only). The tiny sign-in relay is in `server/`. See `site/README.md` for the architecture and `server/README.md` for deployment.
 
+Releases are GitHub pre-releases carrying the APK. Updates are manual: install the latest APK over the existing app; there is no in-app updater.
+
 ## Run on your phone (Android Studio)
 
 1. Open this folder in **Android Studio**
