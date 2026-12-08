@@ -44,6 +44,10 @@ In Android Studio: **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
 2. In GitHub: **Settings → SSH and GPG keys → New SSH key**
 3. Back in the app: fill owner/repo/branch and push
 
+## Roadmap ideas
+
+- **Push pill (idea).** A ZIP push is a real transfer: unzip, commit, push over SSH. While a push is running, show an Android 16 Live Update (promoted ongoing notification): the repo and current step as the status-bar chip, with one action that returns to the push screen. It shows only during an active push and clears on success or failure; a failed push keeps its error in the log screen, not in the pill. Below Android 16 it degrades to the normal ongoing notification. Background: [Continue Reading pill](https://vanipy.com/kaji/continue-reading-pill/). Nothing built.
+
 ---
 
 Built with AI assistance (Instinct, trae.ai and others). Not everything has been reviewed by Irvan.
