@@ -2,6 +2,8 @@
 
 An Android (Kotlin) app that lets you push a ZIP file to a GitHub repo using real `git` over **SSH**.
 
+The roadmap is the [Roadmap ideas](#roadmap-ideas): one line per item, each pointing at its issue.
+
 ![Unggah screenshot](docs/screenshot.jpg)
 
 ## Capabilities
