@@ -438,7 +438,9 @@ class GitHubPushActivity : AppCompatActivity() {
         // Repo settings
         obj.put("owner", pref("owner", "").trim())
         obj.put("repo", pref("repo", "").trim())
-        obj.put("branch", pref("branch", "main").trim().ifEmpty { "main" })
+        // The export saves the screen first, which always writes a branch (main when the field is
+        // empty), so there is no empty value to fall back from here.
+        obj.put("branch", pref("branch", "main").trim())
         obj.put("message", pref("message", "Upload project zip from Android").trim())
 
         return obj.toString(2)

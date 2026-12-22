@@ -251,6 +251,38 @@ class GitHubPushGitTest {
     }
 
     @Test
+    fun `a remote branch that is not a commit fails the reset and says so`() {
+        // A ref that exists but does not point at a commit: the app cannot reset onto it, and its
+        // own commit then has nothing in common with the remote branch, so the push is refused as
+        // a non-fast-forward. That is the wording the screen carries for this case.
+        GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
+        Git.open(bare).use { git ->
+            val inserter = git.repository.newObjectInserter()
+            val blob = inserter.insert(org.eclipse.jgit.lib.Constants.OBJ_BLOB, "not a commit".toByteArray())
+            inserter.flush()
+            val update = git.repository.updateRef("refs/heads/main")
+            update.setNewObjectId(blob)
+            update.update()
+        }
+        val zip = zipWith(mapOf("README.md" to "# sapi\n"))
+        val uri = Uri.parse("content://picked/blob-branch.zip")
+        shadowOf(context.contentResolver).registerInputStream(uri, FileInputStream(zip))
+        val activity = create().get()
+
+        startPush(activity, uri)
+
+        awaitStatus(activity, "Failed:")
+        assertTrue(
+            "the reset that could not happen is in the log",
+            AppLog.readAll(context).contains("Failed to reset local branch")
+        )
+        assertTrue(
+            "and the failure reaches the screen rather than a half-done push: " + activity.status(),
+            activity.status().startsWith("Failed: ")
+        )
+    }
+
+    @Test
     fun `a push the remote refuses is reported as a refusal, not as success`() {
         GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
         // A ref whose path makes refs/heads/main impossible to create: the remote refuses the
