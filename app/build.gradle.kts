@@ -116,6 +116,14 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
 }
 
+// ---- unit-test runtime ----------------------------------------------------------------------
+// The tests export a backup through a real file:// URI, and the JDK needs java.io opened for the
+// content resolver to reach the file descriptor. Without it the write fails on a module boundary,
+// which looks like an app failure and is not one.
+tasks.withType<Test>().configureEach {
+    jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED")
+}
+
 // ---- coverage ------------------------------------------------------------------------------
 // The measured classes are the ones the build actually writes, read from the directories rather
 // than a guessed single path: Kotlin puts its output under tmp/kotlin-classes, Java under
