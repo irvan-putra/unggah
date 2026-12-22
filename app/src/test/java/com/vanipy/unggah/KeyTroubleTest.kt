@@ -84,6 +84,11 @@ class KeyTroubleTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
+    private fun GitHubPushActivity.deliverCreate(key: String, target: File) {
+        findViewById<Button>(R.id.exportBackupButton).performClick()
+        activityResult(key, android.content.Intent().setData(android.net.Uri.fromFile(target)))
+    }
+
     private fun GitHubPushActivity.deliverImport(key: String, source: File) {
         findViewById<Button>(R.id.importBackupButton).performClick()
         val codes = androidx.activity.result.ActivityResultRegistry::class.java.getDeclaredField("mKeyToRc")
@@ -152,6 +157,38 @@ class KeyTroubleTest {
         activity.deliverZipPick("activity_rq#0", zip)
         activity.findViewById<Button>(R.id.pushButton).performClick()
         assertEquals("Generate SSH key first.", activity.status())
+    }
+
+    @Test
+    fun `key files with no type file are treated as no key`() {
+        // The two key files are there but the file that says which kind of key it is is not: the app
+        // cannot vouch for the key, so it asks for one again rather than using it.
+        sshDir.mkdirs()
+        File(sshDir, "id_key").writeText("private")
+        File(sshDir, "id_key.pub").writeText("ssh-rsa AAAA")
+        val activity = create()
+        activity.owner().setText("irvan-putra")
+        activity.repo().setText("sapi")
+        val zip = File(context.filesDir, "type.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { out ->
+            out.putNextEntry(java.util.zip.ZipEntry("README.md"))
+            out.write("# sapi".toByteArray())
+            out.closeEntry()
+        }
+        activity.deliverZipPick("activity_rq#0", zip)
+
+        activity.findViewById<Button>(R.id.pushButton).performClick()
+        assertEquals("Generate SSH key first.", activity.status())
+
+        // and an export leaves the key out, because there is no key it can vouch for
+        val target = File(context.filesDir, "no-type.json")
+        activity.findViewById<Button>(R.id.exportBackupButton).performClick()
+        activity.deliverCreate("activity_rq#1", target)
+        awaitStatus(activity, "Backup exported.")
+        assertTrue(
+            "the backup carries no key: " + target.readText().take(200),
+            !target.readText().contains("private_key")
+        )
     }
 
     @Test

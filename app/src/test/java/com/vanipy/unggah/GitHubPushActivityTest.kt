@@ -258,6 +258,16 @@ class GitHubPushActivityTest {
     }
 
     @Test
+    fun `opening on github with a repo but no owner is refused`() {
+        val activity = create().get()
+        activity.repo().setText("unggah")
+
+        activity.findViewById<Button>(R.id.openGithubButton).performClick()
+
+        assertEquals("Missing owner/repo.", activity.status())
+    }
+
+    @Test
     fun `a push with an owner but no repo is refused`() {
         val activity = create().get()
         activity.owner().setText("irvan-putra")
