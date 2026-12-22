@@ -180,9 +180,9 @@ class GitHubPushActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.openGithubButton).setOnClickListener {
-            val o = owner.text?.toString()?.trim().orEmpty()
-            val r = repo.text?.toString()?.trim().orEmpty()
-            val b = branch.text?.toString()?.trim().orEmpty().ifEmpty { "main" }
+            val o = owner.text.toString().trim()
+            val r = repo.text.toString().trim()
+            val b = branch.text.toString().trim().ifEmpty { "main" }
             if (o.isBlank() || r.isBlank()) {
                 status.text = "Missing owner/repo."
                 return@setOnClickListener
@@ -196,10 +196,10 @@ class GitHubPushActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.pushButton).setOnClickListener {
-            val o = owner.text?.toString()?.trim().orEmpty()
-            val r = repo.text?.toString()?.trim().orEmpty()
-            val b = branch.text?.toString()?.trim().orEmpty().ifEmpty { "main" }
-            val m = message.text?.toString()?.trim().orEmpty().ifEmpty { "Upload project zip from Android" }
+            val o = owner.text.toString().trim()
+            val r = repo.text.toString().trim()
+            val b = branch.text.toString().trim().ifEmpty { "main" }
+            val m = message.text.toString().trim().ifEmpty { "Upload project zip from Android" }
             val uri = selectedZipUri
 
             if (o.isEmpty() || r.isEmpty()) {
@@ -304,20 +304,28 @@ class GitHubPushActivity : AppCompatActivity() {
         saveUiToPrefs()
     }
 
+    /**
+     * A stored setting, or the default. `getString` answers the default when the key is absent, so
+     * the cast always holds; keeping it here means no call site carries a null branch the framework
+     * cannot produce.
+     */
+    private fun pref(key: String, fallback: String): String =
+        prefs.getString(key, fallback) as String
+
     private fun loadPrefsIntoUi() {
-        findViewById<TextInputEditText>(R.id.ownerInput).setText(prefs.getString("owner", "").orEmpty())
-        findViewById<TextInputEditText>(R.id.repoInput).setText(prefs.getString("repo", "").orEmpty())
-        findViewById<TextInputEditText>(R.id.branchInput).setText(prefs.getString("branch", "main").orEmpty())
+        findViewById<TextInputEditText>(R.id.ownerInput).setText(pref("owner", ""))
+        findViewById<TextInputEditText>(R.id.repoInput).setText(pref("repo", ""))
+        findViewById<TextInputEditText>(R.id.branchInput).setText(pref("branch", "main"))
         findViewById<TextInputEditText>(R.id.messageInput).setText(
-            prefs.getString("message", "Upload project zip from Android").orEmpty()
+            pref("message", "Upload project zip from Android")
         )
     }
 
     private fun saveUiToPrefs() {
-        val owner = findViewById<TextInputEditText>(R.id.ownerInput).text?.toString()?.trim().orEmpty()
-        val repo = findViewById<TextInputEditText>(R.id.repoInput).text?.toString()?.trim().orEmpty()
-        val branch = findViewById<TextInputEditText>(R.id.branchInput).text?.toString()?.trim().orEmpty()
-        val message = findViewById<TextInputEditText>(R.id.messageInput).text?.toString()?.trim().orEmpty()
+        val owner = findViewById<TextInputEditText>(R.id.ownerInput).text.toString().trim()
+        val repo = findViewById<TextInputEditText>(R.id.repoInput).text.toString().trim()
+        val branch = findViewById<TextInputEditText>(R.id.branchInput).text.toString().trim()
+        val message = findViewById<TextInputEditText>(R.id.messageInput).text.toString().trim()
 
         prefs.edit()
             .putString("owner", owner)
@@ -350,10 +358,10 @@ class GitHubPushActivity : AppCompatActivity() {
         }
 
         // Repo settings
-        obj.put("owner", prefs.getString("owner", "").orEmpty().trim())
-        obj.put("repo", prefs.getString("repo", "").orEmpty().trim())
-        obj.put("branch", prefs.getString("branch", "main").orEmpty().trim().ifEmpty { "main" })
-        obj.put("message", prefs.getString("message", "Upload project zip from Android").orEmpty().trim())
+        obj.put("owner", pref("owner", "").trim())
+        obj.put("repo", pref("repo", "").trim())
+        obj.put("branch", pref("branch", "main").trim().ifEmpty { "main" })
+        obj.put("message", pref("message", "Upload project zip from Android").trim())
 
         return obj.toString(2)
     }
