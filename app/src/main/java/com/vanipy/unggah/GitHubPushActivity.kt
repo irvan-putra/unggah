@@ -292,6 +292,33 @@ class GitHubPushActivity : AppCompatActivity() {
         var openInputStreamFor: (Context, Uri) -> java.io.InputStream? = { context, uri ->
             context.contentResolver.openInputStream(uri)
         }
+
+        internal fun formatError(e: Throwable): String {
+            // Provide a compact but informative message with cause chain.
+            val parts = mutableListOf<String>()
+            var cur: Throwable? = e
+            var guard = 0
+            while (cur != null && guard++ < 6) {
+                val msg = cur.message?.trim().orEmpty()
+                val name = cur.javaClass.simpleName
+                when {
+                    msg.isNotEmpty() -> parts += "$name: $msg"
+                    else -> parts += name
+                }
+                cur = cur.cause
+            }
+
+            // Common hint for GitHub over SSH when the server closes abruptly.
+            val combined = parts.joinToString(" ")
+            val hint = when {
+                combined.contains("Auth fail for methods 'publickey'") ->
+                    " (fix: copy the public key and add it in GitHub → Settings → SSH keys; then verify you have access to this repo/branch)"
+                e is TransportException ->
+                    " (check: SSH key added to GitHub, repo access, stable network)"
+                else -> ""
+            }
+            return parts.distinct().joinToString(" → ") + hint
+        }
     }
 
     private fun startPushRocket(rocket: ImageView) {
@@ -671,30 +698,4 @@ class GitHubPushActivity : AppCompatActivity() {
         }
     }
 
-    private fun formatError(e: Throwable): String {
-        // Provide a compact but informative message with cause chain.
-        val parts = mutableListOf<String>()
-        var cur: Throwable? = e
-        var guard = 0
-        while (cur != null && guard++ < 6) {
-            val msg = cur.message?.trim().orEmpty()
-            val name = cur.javaClass.simpleName
-            when {
-                msg.isNotEmpty() -> parts += "$name: $msg"
-                else -> parts += name
-            }
-            cur = cur.cause
-        }
-
-        // Common hint for GitHub over SSH when the server closes abruptly.
-        val combined = parts.joinToString(" ")
-        val hint = when {
-            combined.contains("Auth fail for methods 'publickey'") ->
-                " (fix: copy the public key and add it in GitHub → Settings → SSH keys; then verify you have access to this repo/branch)"
-            e is TransportException ->
-                " (check: SSH key added to GitHub, repo access, stable network)"
-            else -> ""
-        }
-        return parts.distinct().joinToString(" → ") + hint
-    }
 }
