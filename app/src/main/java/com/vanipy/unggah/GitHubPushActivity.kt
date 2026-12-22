@@ -599,7 +599,7 @@ class GitHubPushActivity : AppCompatActivity() {
 
         // Make repo contents match the ZIP:
         // remove files that exist in the repo but not in the ZIP (common when starting from origin/<branch>).
-        repoDir.listFiles()?.forEach { f ->
+        repoDir.listFiles().forEach { f ->
             if (f.name == ".git") return@forEach
             f.deleteRecursively()
         }
@@ -658,9 +658,7 @@ class GitHubPushActivity : AppCompatActivity() {
                     .call()
                 AppLog.append(this, logTag, "Pull(rebase) result: success=${pr.isSuccessful}")
                 val afterPull = git.repository.resolve("refs/heads/$branch")
-                if (afterPull != null) {
-                    AppLog.append(this, logTag, "Local $branch tip after pull: ${afterPull.name.take(10)}")
-                }
+                AppLog.append(this, logTag, "Local $branch tip after pull: ${afterPull.name.take(10)}")
             } catch (e: Exception) {
                 AppLog.appendException(this, logTag, "Pull(rebase) failed", e)
             }
