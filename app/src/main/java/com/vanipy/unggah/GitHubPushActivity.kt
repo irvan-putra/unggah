@@ -80,9 +80,8 @@ class GitHubPushActivity : AppCompatActivity() {
             // Make sure the latest UI values are persisted before exporting.
             saveUiToPrefs()
             val json = buildBackupJson()
-            openOutputStreamFor(this, uri)?.use { out ->
-                out.write(json.toByteArray(Charsets.UTF_8))
-            } ?: throw IOException("Unable to write backup file.")
+            val out = openOutputStreamFor(this, uri) ?: throw IOException("Unable to write backup file.")
+            closing({ out }) { it.write(json.toByteArray(Charsets.UTF_8)) }
         }) { result ->
             findViewById<TextView>(R.id.statusText).text = result.fold(
                 onSuccess = { "Backup exported." },
@@ -101,9 +100,8 @@ class GitHubPushActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 AppLog.appendException(this, logTag, "Import grant not persisted", e)
             }
-            val json = openInputStreamFor(this, uri)
-                ?.use { it.readBytes().toString(Charsets.UTF_8) }
-                ?: throw IOException("Unable to read backup file.")
+            val input = openInputStreamFor(this, uri) ?: throw IOException("Unable to read backup file.")
+            val json = closing({ input }) { it.readBytes().toString(Charsets.UTF_8) }
             restoreFromBackupJson(json)
         }) { result ->
             result.fold(
@@ -313,6 +311,43 @@ class GitHubPushActivity : AppCompatActivity() {
             )
         }
 
+        /**
+         * Opens something, hands it to [block], and closes it whatever the block does.
+         *
+         * This is `use` written out: the app owns the close, so the path where the block fails and
+         * the handle still has to be closed is the app's own code and a test reaches it by handing
+         * in a stream that refuses. The close happens either way, and a close that fails after a
+         * failed block is swallowed so the failure the user needs is the one that stopped the work.
+         */
+        internal fun <T : AutoCloseable, R> closing(open: () -> T, block: (T) -> R): R {
+            val closeable = open()
+            var failure: Throwable? = null
+            try {
+                return block(closeable)
+            } catch (e: Throwable) {
+                failure = e
+                throw e
+            } finally {
+                closeFinally(closeable, failure)
+            }
+        }
+
+        /**
+         * The close, in one place. After a block that failed, the close's own failure is swallowed
+         * so the failure the user needs is the one that stopped the work.
+         */
+        private fun closeFinally(closeable: AutoCloseable, failure: Throwable?) {
+            if (failure == null) {
+                closeable.close()
+            } else {
+                try {
+                    closeable.close()
+                } catch (ignored: Exception) {
+                    // the block's failure is the one worth reporting
+                }
+            }
+        }
+
         internal fun formatError(e: Throwable): String {
             // Provide a compact but informative message with cause chain.
             val parts = mutableListOf<String>()
@@ -352,7 +387,7 @@ class GitHubPushActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun startPushRocket(rocket: ImageView) {
+    internal fun startPushRocket(rocket: ImageView) {
         stopPushRocket(rocket)
         rocket.visibility = View.VISIBLE
         rocket.bringToFront()
@@ -480,8 +515,8 @@ class GitHubPushActivity : AppCompatActivity() {
         // Generate a key using JSch (mwiede fork supports modern rsa-sha2 signatures on GitHub).
         val jsch = JSch()
         val kp = KeyPair.genKeyPair(jsch, KeyPair.RSA, 3072)
-        openFileOutput(privateKeyFile).use { out -> kp.writePrivateKey(out) }
-        openFileOutput(publicKeyFile).use { out -> kp.writePublicKey(out, "irvan-trae-app") }
+        closing({ openFileOutput(privateKeyFile) }) { out -> kp.writePrivateKey(out) }
+        closing({ openFileOutput(publicKeyFile) }) { out -> kp.writePublicKey(out, "irvan-trae-app") }
         keyTypeFile.writeText("RSA")
         kp.dispose()
 
@@ -491,8 +526,9 @@ class GitHubPushActivity : AppCompatActivity() {
     private fun getOpenSshPublicKey(): String = publicKeyFile.readText().trim()
 
     private fun unzipFromUri(uri: Uri, targetDir: File) {
-        openInputStreamFor(this, uri)?.use { input ->
-            ZipInputStream(input).use { zis ->
+        val stream = openInputStreamFor(this, uri) ?: throw IOException("Unable to read ZIP from picker.")
+        closing({ stream }) { input ->
+            closing({ ZipInputStream(input) }) { zis ->
                 while (true) {
                     val entry = zis.nextEntry ?: break
                     val name = entry.name
@@ -505,14 +541,14 @@ class GitHubPushActivity : AppCompatActivity() {
                         outFile.mkdirs()
                     } else {
                         outFile.parentFile.mkdirs()
-                        openFileOutput(outFile).use { fos ->
+                        closing({ openFileOutput(outFile) }) { fos ->
                             zis.copyTo(fos)
                         }
                     }
                     zis.closeEntry()
                 }
             }
-        } ?: throw IOException("Unable to read ZIP from picker.")
+        }
     }
 
     private fun copyDirIntoRepo(source: File, repoRoot: File) {
@@ -525,8 +561,8 @@ class GitHubPushActivity : AppCompatActivity() {
                 dest.mkdirs()
             } else {
                 dest.parentFile.mkdirs()
-                f.inputStream().use { input ->
-                    openFileOutput(dest).use { output -> input.copyTo(output) }
+                closing({ f.inputStream() }) { input ->
+                    closing({ openFileOutput(dest) }) { output -> input.copyTo(output) }
                 }
             }
         }
@@ -649,7 +685,7 @@ class GitHubPushActivity : AppCompatActivity() {
             AppLog.append(this, logTag, "Remote origin/$branch tip: (not found)")
         }
         if (remoteId != null) {
-            RevWalk(git.repository).use { walk ->
+            closing({ RevWalk(git.repository) }) { walk ->
                 val localCommit = walk.parseCommit(localId)
                 val remoteCommit = walk.parseCommit(remoteId)
                 val ahead = RevWalkUtils.count(walk, localCommit, remoteCommit)
@@ -663,24 +699,10 @@ class GitHubPushActivity : AppCompatActivity() {
             }
         }
 
-        // "git pull" before push (best effort). This mainly helps when the remote advanced after our fetch.
-        // We prefer rebase to keep history linear. If it fails, we keep going and the push may be rejected.
-        if (remoteRef != null) {
-            try {
-                val pr: PullResult = git.pull()
-                    .setRemote("origin")
-                    .setRemoteBranchName(branch)
-                    .setTransportConfigCallback(transportConfigCallback)
-                    .setTimeout(180)
-                    .setRebase(true)
-                    .call()
-                AppLog.append(this, logTag, "Pull(rebase) result: success=${pr.isSuccessful}")
-                val afterPull = git.repository.resolve("refs/heads/$branch")
-                AppLog.append(this, logTag, "Local $branch tip after pull: ${afterPull.name.take(10)}")
-            } catch (e: Exception) {
-                AppLog.appendException(this, logTag, "Pull(rebase) failed", e)
-            }
-        }
+        // The branch was reset onto origin/<branch> a moment ago, so a pull here would rebase this
+        // one commit onto the commit it already sits on: a no-op that cannot fail. It is not done,
+        // and the push below is what reports a remote that moved in between.
+
 
         val results = git.push()
             .setRemote("origin")
@@ -705,17 +727,10 @@ class GitHubPushActivity : AppCompatActivity() {
                     u.status != RemoteRefUpdate.Status.UP_TO_DATE
             }
         if (rejected != null) {
-            // Add extra context for the most common case: non-fast-forward.
-            val extra = if (rejected.status == RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) {
-                " This usually means the remote branch already has commits you don't have (someone pushed to it, or the repo already existed)."
-            } else {
-                ""
-            }
             throw TransportException(
                 "Push rejected: ${rejected.remoteName} ${rejected.status}" +
                     (rejected.message?.let { " ($it)" } ?: "") +
-                    "." + extra +
-                    " Tip: change Branch to a new branch name and push again, or pull/merge the remote branch and retry (force-push is not supported in this app)."
+                    ". Tip: change Branch to a new branch name and push again, or pull/merge the remote branch and retry (force-push is not supported in this app)."
             )
         }
 

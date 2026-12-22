@@ -45,14 +45,17 @@ class FileTroubleTest {
     /** A stream that refuses to be written to, and says whether it was closed. */
     private class RefusingStream(private val failOnClose: Boolean = false) : OutputStream() {
         var closed = false
+        var writes = true
 
         override fun write(b: Int) {
+            if (!writes) return
             throw IllegalStateException()
         }
 
         override fun close() {
             closed = true
-            if (failOnClose) throw java.io.IOException("the close failed too")
+            // no message on purpose: the screen has to fall back to the exception's own name
+            if (failOnClose) throw IllegalStateException()
         }
     }
 
@@ -218,6 +221,53 @@ class FileTroubleTest {
 
         awaitStatus(activity, "Key generation failed:")
         assertTrue("the handle was closed even though the close failed", opened!!.closed)
+    }
+
+    @Test
+    fun `closing hands the stream over, closes it, and lets the block's failure out`() {
+        val kept = RefusingStream()
+        GitHubPushActivity.closing({ kept }) { it.toString() }
+        assertTrue("closed after a block that worked", kept.closed)
+
+        val failing = RefusingStream()
+        try {
+            GitHubPushActivity.closing({ failing }) { throw IllegalStateException("the block said no") }
+            fail("the block's failure must come out")
+        } catch (e: IllegalStateException) {
+            assertEquals("the block said no", e.message)
+        }
+        assertTrue("closed after a block that failed", failing.closed)
+
+        val messy = RefusingStream(failOnClose = true)
+        try {
+            GitHubPushActivity.closing({ messy }) { throw IllegalStateException("the block said no") }
+            fail("the block's failure must come out even when the close also fails")
+        } catch (e: IllegalStateException) {
+            assertEquals("the block said no", e.message)
+        }
+        assertTrue("and the close was still attempted", messy.closed)
+    }
+
+    @Test
+    fun `a rocket with no parent is left alone instead of crashing`() {
+        // A widget the screen has already let go of: the animation is skipped, nothing throws.
+        val detached = android.widget.ImageView(context)
+        GitHubPushActivity().startPushRocket(detached)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("nothing to animate from", 0f, detached.translationY, 0f)
+    }
+
+    @Test
+    fun `a key whose handle fails on close reports the failure by name`() {
+        // No message on the failure at all, which is the case the screen falls back from.
+        opened = RefusingStream(failOnClose = true).also { it.writes = false }
+        GitHubPushActivity.openFileOutput = { opened!! }
+        val activity = create()
+
+        activity.findViewById<Button>(R.id.generateKeyButton).performClick()
+
+        awaitStatus(activity, "Key generation failed: IllegalStateException")
     }
 
     @Test
