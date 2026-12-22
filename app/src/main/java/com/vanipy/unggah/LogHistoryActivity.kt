@@ -28,7 +28,7 @@ class LogHistoryActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.copyAllButton).setOnClickListener {
-            val text = logText.text?.toString().orEmpty()
+            val text = logText.text.toString()
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("Unggah logs", text))
         }

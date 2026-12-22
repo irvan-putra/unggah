@@ -165,6 +165,35 @@ class GitHubPushGitTest {
     }
 
     @Test
+    fun `a push the remote refuses is reported as a refusal, not as success`() {
+        GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
+        // A ref whose path makes refs/heads/main impossible to create: the remote refuses the
+        // update, which is the case the screen used to call a success.
+        Git.open(bare).use { git ->
+            val inserter = git.repository.newObjectInserter()
+            val id = inserter.insert(org.eclipse.jgit.lib.Constants.OBJ_BLOB, "taken".toByteArray())
+            inserter.flush()
+            val update = git.repository.updateRef("refs/heads/main/blocker")
+            update.setNewObjectId(id)
+            update.update()
+        }
+        val zip = zipWith(mapOf("README.md" to "# sapi\n"))
+        val uri = Uri.parse("content://picked/refused.zip")
+        shadowOf(context.contentResolver).registerInputStream(uri, FileInputStream(zip))
+        val activity = create().get()
+
+        startPush(activity, uri)
+
+        awaitStatus(activity, "Failed:")
+        val shown = activity.status()
+        assertTrue("the refusal is on screen: $shown", shown.contains("Push rejected"))
+        assertTrue(
+            "and the reason is the remote's: $shown",
+            shown.contains("REJECTED") || shown.contains("cannot lock ref")
+        )
+    }
+
+    @Test
     fun `a second push adds a commit rather than failing`() {
         GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
         val first = zipWith(mapOf("one.txt" to "first"))
