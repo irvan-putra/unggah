@@ -142,6 +142,62 @@ class GitHubPushBackupTest {
     }
 
     @Test
+    fun `an export that fails without a message still names what failed`() {
+        // A stream that refuses, with nothing to say about why: the screen falls back to the
+        // exception's own name rather than showing "Export failed: null".
+        val realOpen = GitHubPushActivity.openOutputStreamFor
+        GitHubPushActivity.openOutputStreamFor = { _, _ ->
+            object : java.io.OutputStream() {
+                override fun write(b: Int) {
+                    throw IllegalStateException()
+                }
+            }
+        }
+        try {
+            val activity = create().get()
+
+            activity.findViewById<Button>(R.id.exportBackupButton).performClick()
+            deliver(
+                activity,
+                "activity_rq#1",
+                Activity.RESULT_OK,
+                Intent().setData(Uri.parse("content://export/refuses.json"))
+            )
+
+            awaitStatus(activity, "Export failed: IllegalStateException")
+        } finally {
+            GitHubPushActivity.openOutputStreamFor = realOpen
+        }
+    }
+
+    @Test
+    fun `an import that fails without a message still names what failed`() {
+        val realRead = GitHubPushActivity.openInputStreamFor
+        GitHubPushActivity.openInputStreamFor = { _, _ ->
+            object : java.io.InputStream() {
+                override fun read(): Int {
+                    throw IllegalStateException()
+                }
+            }
+        }
+        try {
+            val activity = create().get()
+
+            activity.findViewById<Button>(R.id.importBackupButton).performClick()
+            deliver(
+                activity,
+                "activity_rq#2",
+                Activity.RESULT_OK,
+                Intent().setData(Uri.parse("content://backup/refuses.json"))
+            )
+
+            awaitStatus(activity, "Import failed: IllegalStateException")
+        } finally {
+            GitHubPushActivity.openInputStreamFor = realRead
+        }
+    }
+
+    @Test
     fun `a cancelled export does nothing`() {
         val activity = create().get()
 
