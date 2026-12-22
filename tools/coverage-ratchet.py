@@ -301,7 +301,7 @@ def main():
         print(
             "Coverage went up and the record did not follow. Run "
             "tools/coverage-ratchet.py --update and commit "
-            "android/tools/coverage-baseline.json in the same change."
+            "tools/coverage-baseline.json in the same change."
         )
         return 1
 
