@@ -637,17 +637,16 @@ class GitHubPushActivity : AppCompatActivity() {
         AppLog.append(this, logTag, "Created commit ${committed.name.take(10)} on branch $branch")
 
         // Diagnostics: compare local vs remote branch tips (ahead/behind + fast-forward possibility).
-        val localId = git.repository.resolve("refs/heads/$branch") ?: git.repository.resolve(Constants.HEAD)
+        // The commit above created the local branch, so its tip always resolves.
+        val localId = git.repository.resolve("refs/heads/$branch")
         val remoteId = git.repository.resolve("refs/remotes/origin/$branch")
-        if (localId != null) {
-            AppLog.append(this, logTag, "Local $branch tip: ${localId.name.take(10)}")
-        }
+        AppLog.append(this, logTag, "Local $branch tip: ${localId.name.take(10)}")
         if (remoteId != null) {
             AppLog.append(this, logTag, "Remote origin/$branch tip: ${remoteId.name.take(10)}")
         } else {
             AppLog.append(this, logTag, "Remote origin/$branch tip: (not found)")
         }
-        if (localId != null && remoteId != null) {
+        if (remoteId != null) {
             RevWalk(git.repository).use { walk ->
                 val localCommit = walk.parseCommit(localId)
                 val remoteCommit = walk.parseCommit(remoteId)
