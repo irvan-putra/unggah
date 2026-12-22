@@ -236,6 +236,30 @@ class GitHubPushActivityTest {
     }
 
     @Test
+    fun `opening on github with no branch opens main`() {
+        val activity = create().get()
+        activity.owner().setText("irvan-putra")
+        activity.repo().setText("unggah")
+        activity.findViewById<TextInputEditText>(R.id.branchInput).setText("")
+
+        activity.findViewById<Button>(R.id.openGithubButton).performClick()
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertNotNull(started)
+        assertEquals("https://github.com/irvan-putra/unggah/tree/main", started.data.toString())
+    }
+
+    @Test
+    fun `a push with an owner but no repo is refused`() {
+        val activity = create().get()
+        activity.owner().setText("irvan-putra")
+
+        activity.findViewById<Button>(R.id.pushButton).performClick()
+
+        assertEquals("Missing owner/repo.", activity.status())
+    }
+
+    @Test
     fun `picking a zip asks the system for one`() {
         val activity = create().get()
 
