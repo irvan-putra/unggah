@@ -61,6 +61,7 @@ class FileTroubleTest {
 
     private var opened: RefusingStream? = null
     private val realOpenFileOutput = GitHubPushActivity.openFileOutput
+    private val realRemoteUrlFor = GitHubPushActivity.remoteUrlFor
     private val realPersistReadGrant = GitHubPushActivity.persistReadGrant
 
     @Before
@@ -180,7 +181,7 @@ class FileTroubleTest {
             awaitStatus(activity, "Failed:")
             assertTrue("the stream was closed even though the write failed", opened!!.closed)
         } finally {
-            GitHubPushActivity.remoteUrlFor = { owner, repo -> "git@github.com:$owner/$repo.git" }
+            GitHubPushActivity.remoteUrlFor = realRemoteUrlFor
         }
     }
 
@@ -205,7 +206,7 @@ class FileTroubleTest {
             awaitStatus(activity, "Failed:")
             assertTrue("the stream was closed even though the copy failed", opened!!.closed)
         } finally {
-            GitHubPushActivity.remoteUrlFor = { owner, repo -> "git@github.com:$owner/$repo.git" }
+            GitHubPushActivity.remoteUrlFor = realRemoteUrlFor
         }
     }
 

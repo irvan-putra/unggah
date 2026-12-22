@@ -275,7 +275,21 @@ class GitHubPushActivity : AppCompatActivity() {
          * Test seam: where a push goes. The app ships the GitHub SSH URL; a JVM test points this at
          * a bare repository on the local disk, so the push path runs for real without a network.
          */
-        var remoteUrlFor: (String, String) -> String = { owner, repo -> "git@github.com:$owner/$repo.git" }
+        var remoteUrlFor: (String, String) -> String = ::githubRemoteUrl
+
+        /** Where the app pushes: the repository's own GitHub SSH address. */
+        internal fun githubRemoteUrl(owner: String, repo: String): String = "git@github.com:$owner/$repo.git"
+
+        /** Whether a remote update is one the app reports as a refusal. */
+        internal fun isRejection(status: RemoteRefUpdate.Status): Boolean =
+            status != RemoteRefUpdate.Status.OK &&
+                status != RemoteRefUpdate.Status.UP_TO_DATE
+
+        /** What the screen says about a refused update, with the remote's reason when it gave one. */
+        internal fun rejectionText(remoteName: String, status: String, message: String?): String =
+            "Push rejected: $remoteName $status" +
+                (if (message.isNullOrEmpty()) "" else " ($message)") +
+                ". Tip: change Branch to a new branch name and push again, or pull/merge the remote branch and retry (force-push is not supported in this app)."
 
         /**
          * Test seam: how an export opens its destination. The app asks the content resolver; a JVM
@@ -722,16 +736,9 @@ class GitHubPushActivity : AppCompatActivity() {
         // even if the remote rejected the update (e.g., REJECTED_NONFASTFORWARD).
         val rejected = results
             .flatMap { it.remoteUpdates }
-            .firstOrNull { u ->
-                u.status != RemoteRefUpdate.Status.OK &&
-                    u.status != RemoteRefUpdate.Status.UP_TO_DATE
-            }
+            .firstOrNull { isRejection(it.status) }
         if (rejected != null) {
-            throw TransportException(
-                "Push rejected: ${rejected.remoteName} ${rejected.status}" +
-                    (rejected.message?.let { " ($it)" } ?: "") +
-                    ". Tip: change Branch to a new branch name and push again, or pull/merge the remote branch and retry (force-push is not supported in this app)."
-            )
+            throw TransportException(rejectionText(rejected.remoteName, rejected.status.toString(), rejected.message))
         }
 
         git.close()

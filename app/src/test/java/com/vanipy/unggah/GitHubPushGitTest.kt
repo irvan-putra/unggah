@@ -10,6 +10,7 @@ import android.widget.TextView
 import androidx.activity.result.ActivityResultRegistry
 import com.google.android.material.textfield.TextInputEditText
 import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.transport.RemoteRefUpdate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -310,6 +311,52 @@ class GitHubPushGitTest {
             shown.contains("REJECTED") || shown.contains("cannot lock ref")
         )
     }
+
+    @Test
+    fun `only a status that is neither ok nor up to date is a refusal`() {
+        assertTrue(
+            "a rejected update is a refusal",
+            GitHubPushActivity.isRejection(RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD)
+        )
+        assertTrue(
+            "and so is any other rejection",
+            GitHubPushActivity.isRejection(RemoteRefUpdate.Status.REJECTED_OTHER_REASON)
+        )
+        assertTrue(
+            "an up-to-date ref is not a refusal",
+            !GitHubPushActivity.isRejection(RemoteRefUpdate.Status.UP_TO_DATE)
+        )
+        assertTrue(
+            "nor is a plain ok",
+            !GitHubPushActivity.isRejection(RemoteRefUpdate.Status.OK)
+        )
+    }
+
+    @Test
+    fun `a refusal carries the remote's own reason when it gave one`() {
+        assertEquals(
+            "Push rejected: main REJECTED_NONFASTFORWARD (non-fast-forward). Tip: change Branch to a new " +
+                "branch name and push again, or pull/merge the remote branch and retry (force-push is not " +
+                "supported in this app).",
+            GitHubPushActivity.rejectionText("main", "REJECTED_NONFASTFORWARD", "non-fast-forward")
+        )
+    }
+
+    @Test
+    fun `a refusal with no reason from the remote reads without an empty bracket`() {
+        val text = GitHubPushActivity.rejectionText("main", "REJECTED_OTHER_REASON", null)
+
+        assertTrue("no empty brackets: $text", !text.contains("()"))
+        assertTrue(
+            "an empty reason is left out too",
+            !GitHubPushActivity.rejectionText("main", "REJECTED_OTHER_REASON", "").contains("()")
+        )
+        assertTrue(
+            "the reason is simply left out: $text",
+            text.startsWith("Push rejected: main REJECTED_OTHER_REASON. Tip: ")
+        )
+    }
+
 
     @Test
     fun `a second push adds a commit rather than failing`() {

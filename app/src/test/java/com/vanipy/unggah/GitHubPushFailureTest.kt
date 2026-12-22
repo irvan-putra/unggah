@@ -38,6 +38,7 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class GitHubPushFailureTest {
+    private val realRemoteUrlFor = GitHubPushActivity.remoteUrlFor
     private lateinit var context: Context
 
     @Before
@@ -50,7 +51,7 @@ class GitHubPushFailureTest {
 
     @After
     fun resetRemote() {
-        GitHubPushActivity.remoteUrlFor = { owner, repo -> "git@github.com:$owner/$repo.git" }
+        GitHubPushActivity.remoteUrlFor = realRemoteUrlFor
     }
 
     private fun create(): org.robolectric.android.controller.ActivityController<GitHubPushActivity> {
