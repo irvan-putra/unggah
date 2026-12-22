@@ -122,6 +122,7 @@ class GitHubPushBackupTest {
     @Test
     fun `an export the resolver cannot open says so and writes nothing`() {
         // The seam answers with no stream, which is what a picker that lost its grant looks like.
+        val realOpen = GitHubPushActivity.openOutputStreamFor
         GitHubPushActivity.openOutputStreamFor = { _, _ -> null }
         try {
             val activity = create().get()
@@ -136,9 +137,63 @@ class GitHubPushBackupTest {
 
             awaitStatus(activity, "Export failed: Unable to write backup file.")
         } finally {
-            GitHubPushActivity.openOutputStreamFor = { context, uri ->
-                context.contentResolver.openOutputStream(uri)
+            GitHubPushActivity.openOutputStreamFor = realOpen
+        }
+    }
+
+    @Test
+    fun `an export that fails without a message still names what failed`() {
+        // A stream that refuses, with nothing to say about why: the screen falls back to the
+        // exception's own name rather than showing "Export failed: null".
+        val realOpen = GitHubPushActivity.openOutputStreamFor
+        GitHubPushActivity.openOutputStreamFor = { _, _ ->
+            object : java.io.OutputStream() {
+                override fun write(b: Int) {
+                    throw IllegalStateException()
+                }
             }
+        }
+        try {
+            val activity = create().get()
+
+            activity.findViewById<Button>(R.id.exportBackupButton).performClick()
+            deliver(
+                activity,
+                "activity_rq#1",
+                Activity.RESULT_OK,
+                Intent().setData(Uri.parse("content://export/refuses.json"))
+            )
+
+            awaitStatus(activity, "Export failed: IllegalStateException")
+        } finally {
+            GitHubPushActivity.openOutputStreamFor = realOpen
+        }
+    }
+
+    @Test
+    fun `an import that fails without a message still names what failed`() {
+        val realRead = GitHubPushActivity.openInputStreamFor
+        GitHubPushActivity.openInputStreamFor = { _, _ ->
+            object : java.io.InputStream() {
+                override fun read(): Int {
+                    throw IllegalStateException()
+                }
+            }
+        }
+        try {
+            val activity = create().get()
+
+            activity.findViewById<Button>(R.id.importBackupButton).performClick()
+            deliver(
+                activity,
+                "activity_rq#2",
+                Activity.RESULT_OK,
+                Intent().setData(Uri.parse("content://backup/refuses.json"))
+            )
+
+            awaitStatus(activity, "Import failed: IllegalStateException")
+        } finally {
+            GitHubPushActivity.openInputStreamFor = realRead
         }
     }
 
@@ -206,9 +261,107 @@ class GitHubPushBackupTest {
     fun `an import that cannot read says so`() {
         val activity = create().get()
 
-        activity.findViewById<Button>(R.id.importBackupButton).performClick()
-        deliver(activity, "activity_rq#2", Activity.RESULT_OK, Intent().setData(Uri.parse("content://backup/missing.json")))
+        // The resolver answers with no stream at all, which is what a file that has gone looks like.
+        val realRead = GitHubPushActivity.openInputStreamFor
+        GitHubPushActivity.openInputStreamFor = { _, _ -> null }
+        try {
+            activity.findViewById<Button>(R.id.importBackupButton).performClick()
+            deliver(activity, "activity_rq#2", Activity.RESULT_OK, Intent().setData(Uri.parse("content://backup/missing.json")))
 
-        awaitStatus(activity, "Import failed:")
+            awaitStatus(activity, "Import failed: Unable to read backup file.")
+        } finally {
+            GitHubPushActivity.openInputStreamFor = realRead
+        }
+    }
+
+    @Test
+    fun `an export with an empty branch writes main into the backup`() {
+        val activity = create().get()
+        activity.findViewById<TextInputEditText>(R.id.ownerInput).setText("irvan-putra")
+        activity.findViewById<TextInputEditText>(R.id.repoInput).setText("sapi")
+        activity.findViewById<TextInputEditText>(R.id.branchInput).setText("")
+        val target = File(context.filesDir, "empty-branch.json")
+
+        activity.findViewById<Button>(R.id.exportBackupButton).performClick()
+        deliver(activity, "activity_rq#1", Activity.RESULT_OK, Intent().setData(Uri.fromFile(target)))
+
+        awaitStatus(activity, "Backup exported.")
+        assertTrue(
+            "the backup names main rather than an empty branch",
+            target.readText().contains("\"branch\": \"main\"")
+        )
+    }
+
+    @Test
+    fun `an export with no branch saved writes main into the backup`() {
+        // A backup written before any branch was ever typed: the preference is absent, and the
+        // backup still has to name a branch.
+        context.getSharedPreferences("github_push", Context.MODE_PRIVATE)
+            .edit()
+            .putString("owner", "irvan-putra")
+            .putString("repo", "sapi")
+            .putString("branch", "")
+            .commit()
+        val activity = create().get()
+        val target = File(context.filesDir, "no-branch.json")
+
+        activity.findViewById<Button>(R.id.exportBackupButton).performClick()
+        deliver(activity, "activity_rq#1", Activity.RESULT_OK, Intent().setData(Uri.fromFile(target)))
+
+        awaitStatus(activity, "Backup exported.")
+        assertTrue(
+            "the backup names main rather than an empty branch",
+            target.readText().contains("\"branch\": \"main\"")
+        )
+    }
+
+    @Test
+    fun `a zip the resolver cannot open says so before any push`() {
+        // The picker answers a URI whose stream is gone, which is what a revoked grant looks like.
+        val realRead = GitHubPushActivity.openInputStreamFor
+        GitHubPushActivity.openInputStreamFor = { _, _ -> null }
+        try {
+            val activity = create().get()
+            activity.findViewById<TextInputEditText>(R.id.ownerInput).setText("irvan-putra")
+            activity.findViewById<TextInputEditText>(R.id.repoInput).setText("sapi")
+            activity.findViewById<Button>(R.id.generateKeyButton).performClick()
+            awaitStatus(activity, "SSH key ready")
+
+            activity.findViewById<Button>(R.id.pickZipButton).performClick()
+            deliver(activity, "activity_rq#0", Activity.RESULT_OK, Intent().setData(Uri.parse("content://picked/gone.zip")))
+            activity.findViewById<Button>(R.id.pushButton).performClick()
+
+            awaitStatus(activity, "Unable to read ZIP from picker.")
+        } finally {
+            GitHubPushActivity.openInputStreamFor = realRead
+        }
+    }
+
+    @Test
+    fun `a pick that hands back a file address still works`() {
+        // A third-party picker can answer with a file: address, which cannot be persisted as a
+        // grant. The pick must still work: the file is readable right now.
+        val activity = create().get()
+        val source = File(context.filesDir, "file-address.json")
+        source.writeText("""{"owner":"from-file","repo":"repo","branch":"main"}""")
+
+        activity.findViewById<Button>(R.id.importBackupButton).performClick()
+        deliver(activity, "activity_rq#2", Activity.RESULT_OK, Intent().setData(Uri.fromFile(source)))
+
+        awaitStatus(activity, "Backup imported.")
+        assertEquals(
+            "from-file",
+            activity.findViewById<TextInputEditText>(R.id.ownerInput).text.toString()
+        )
+    }
+
+    @Test
+    fun `a cancelled import does nothing`() {
+        val activity = create().get()
+
+        activity.findViewById<Button>(R.id.importBackupButton).performClick()
+        deliver(activity, "activity_rq#2", Activity.RESULT_CANCELED, null)
+
+        assertEquals("Idle", activity.status())
     }
 }

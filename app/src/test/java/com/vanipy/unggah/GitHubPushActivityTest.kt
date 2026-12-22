@@ -8,6 +8,7 @@ import android.widget.Button
 import android.widget.TextView
 import com.google.android.material.textfield.TextInputEditText
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -213,6 +214,53 @@ class GitHubPushActivityTest {
     }
 
     @Test
+    fun `the shipped remote address is github over ssh`() {
+        assertEquals(
+            "git@github.com:irvan-putra/unggah.git",
+            GitHubPushActivity.githubRemoteUrl("irvan-putra", "unggah")
+        )
+    }
+
+    @Test
+    fun `opening on github needs a repo as well as an owner`() {
+        val activity = create().get()
+        activity.findViewById<TextInputEditText>(R.id.ownerInput).setText("irvan-putra")
+
+        activity.findViewById<Button>(R.id.openGithubButton).performClick()
+
+        assertEquals("Missing owner/repo.", activity.status())
+        assertNull("nothing was opened", shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun `a rocket whose parent is gone by the time it runs does not animate`() {
+        // The rocket is posted to the window's queue, so the post can run after the screen has been
+        // taken apart and the rocket has no parent any more.
+        val activity = create().get()
+        val rocket = activity.findViewById<android.widget.ImageView>(R.id.pushRocket)
+
+        activity.startPushRocket(rocket)
+        (rocket.parent as android.view.ViewGroup).removeView(rocket)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("nothing is animated", 0f, rocket.translationY, 0f)
+    }
+
+    @Test
+    fun `a rocket in its parent starts above the top of the screen`() {
+        val activity = create().get()
+        val rocket = activity.findViewById<android.widget.ImageView>(R.id.pushRocket)
+
+        activity.startPushRocket(rocket)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue("it is shown", rocket.visibility == android.view.View.VISIBLE)
+        assertTrue(
+            "and it travels down the screen: " + rocket.translationY,
+            rocket.translationY > rocket.height
+        )
+    }
+    @Test
     fun `opening on github needs an owner and repo`() {
         val activity = create().get()
 
@@ -233,6 +281,40 @@ class GitHubPushActivityTest {
         assertNotNull(started)
         assertEquals(Intent.ACTION_VIEW, started.action)
         assertEquals("https://github.com/irvan-putra/unggah/tree/main", started.data.toString())
+    }
+
+    @Test
+    fun `opening on github with no branch opens main`() {
+        val activity = create().get()
+        activity.owner().setText("irvan-putra")
+        activity.repo().setText("unggah")
+        activity.findViewById<TextInputEditText>(R.id.branchInput).setText("")
+
+        activity.findViewById<Button>(R.id.openGithubButton).performClick()
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertNotNull(started)
+        assertEquals("https://github.com/irvan-putra/unggah/tree/main", started.data.toString())
+    }
+
+    @Test
+    fun `opening on github with a repo but no owner is refused`() {
+        val activity = create().get()
+        activity.repo().setText("unggah")
+
+        activity.findViewById<Button>(R.id.openGithubButton).performClick()
+
+        assertEquals("Missing owner/repo.", activity.status())
+    }
+
+    @Test
+    fun `a push with an owner but no repo is refused`() {
+        val activity = create().get()
+        activity.owner().setText("irvan-putra")
+
+        activity.findViewById<Button>(R.id.pushButton).performClick()
+
+        assertEquals("Missing owner/repo.", activity.status())
     }
 
     @Test

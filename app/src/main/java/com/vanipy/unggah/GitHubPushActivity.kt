@@ -61,11 +61,13 @@ class GitHubPushActivity : AppCompatActivity() {
     private val pickZip = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         selectedZipUri = uri
         if (uri != null) {
-            // Persist permission so we can read it later.
-            contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
+            // Persist permission so we can read it later. Not being able to keep it must not stop
+            // this pick: the file can be read right now either way.
+            try {
+                persistReadGrant(this, uri)
+            } catch (e: Exception) {
+                AppLog.appendException(this@GitHubPushActivity, logTag, "ZIP grant not persisted", e)
+            }
             findViewById<TextView>(R.id.selectedFile).text = uri.toString()
         } else {
             findViewById<TextView>(R.id.selectedFile).text = "(no file selected)"
@@ -74,39 +76,45 @@ class GitHubPushActivity : AppCompatActivity() {
 
     private val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@registerForActivityResult
-        lifecycleScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    // Make sure the latest UI values are persisted before exporting.
-                    saveUiToPrefs()
-                    val json = buildBackupJson()
-                    openOutputStreamFor(this@GitHubPushActivity, uri)?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
-                    } ?: throw IOException("Unable to write backup file.")
-                }
-                findViewById<TextView>(R.id.statusText).text = "Backup exported."
-            } catch (e: Exception) {
-                findViewById<TextView>(R.id.statusText).text = "Export failed: ${e.message ?: e.javaClass.simpleName}"
-            }
+        offTheMainThread({
+            // Make sure the latest UI values are persisted before exporting.
+            saveUiToPrefs()
+            val json = buildBackupJson()
+            val out = openOutputStreamFor(this, uri) ?: throw IOException("Unable to write backup file.")
+            closing({ out }) { it.write(json.toByteArray(Charsets.UTF_8)) }
+        }) { result ->
+            findViewById<TextView>(R.id.statusText).text = result.fold(
+                onSuccess = { "Backup exported." },
+                onFailure = { "Export failed: ${it.message ?: it.javaClass.simpleName}" }
+            )
         }
     }
 
     private val importBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
-        lifecycleScope.launch {
+        offTheMainThread({
+            // Keeping the grant is a convenience for a later visit; not being able to keep it must
+            // not stop this import, which can read the file right now.
             try {
-                withContext(Dispatchers.IO) {
-                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    val json = contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-                        ?: throw IOException("Unable to read backup file.")
-                    restoreFromBackupJson(json)
-                }
-                loadPrefsIntoUi()
-                updateKeyUi()
-                findViewById<TextView>(R.id.statusText).text = "Backup imported."
+                persistReadGrant(this, uri)
             } catch (e: Exception) {
-                findViewById<TextView>(R.id.statusText).text = "Import failed: ${e.message ?: e.javaClass.simpleName}"
+                AppLog.appendException(this, logTag, "Import grant not persisted", e)
             }
+            val input = openInputStreamFor(this, uri) ?: throw IOException("Unable to read backup file.")
+            val json = closing({ input }) { it.readBytes().toString(Charsets.UTF_8) }
+            restoreFromBackupJson(json)
+        }) { result ->
+            result.fold(
+                onSuccess = {
+                    loadPrefsIntoUi()
+                    updateKeyUi()
+                    findViewById<TextView>(R.id.statusText).text = "Backup imported."
+                },
+                onFailure = {
+                    findViewById<TextView>(R.id.statusText).text =
+                        "Import failed: ${it.message ?: it.javaClass.simpleName}"
+                }
+            )
         }
     }
 
@@ -131,17 +139,19 @@ class GitHubPushActivity : AppCompatActivity() {
         updateKeyUi()
 
         findViewById<Button>(R.id.generateKeyButton).setOnClickListener {
-            lifecycleScope.launch {
-                try {
-                    val pub = withContext(Dispatchers.IO) { ensureSshKeypair() }
-                    publicKeyText.text = pub
-                    copyKeyBtn.isEnabled = true
-                    status.text = "SSH key ready. Add it to GitHub → Settings → SSH keys."
-                    AppLog.append(this@GitHubPushActivity, logTag, "Generated SSH key")
-                } catch (e: Exception) {
-                    status.text = "Key generation failed: ${e.message ?: e.javaClass.simpleName}"
-                    AppLog.appendException(this@GitHubPushActivity, logTag, "Key generation failed", e)
-                }
+            offTheMainThread({ ensureSshKeypair() }) { result ->
+                result.fold(
+                    onSuccess = { pub ->
+                        publicKeyText.text = pub
+                        copyKeyBtn.isEnabled = true
+                        status.text = "SSH key ready. Add it to GitHub → Settings → SSH keys."
+                        AppLog.append(this, logTag, "Generated SSH key")
+                    },
+                    onFailure = {
+                        status.text = "Key generation failed: ${it.message ?: it.javaClass.simpleName}"
+                        AppLog.appendException(this, logTag, "Key generation failed", it)
+                    }
+                )
             }
         }
 
@@ -180,9 +190,9 @@ class GitHubPushActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.openGithubButton).setOnClickListener {
-            val o = owner.text?.toString()?.trim().orEmpty()
-            val r = repo.text?.toString()?.trim().orEmpty()
-            val b = branch.text?.toString()?.trim().orEmpty().ifEmpty { "main" }
+            val o = owner.text.toString().trim()
+            val r = repo.text.toString().trim()
+            val b = branch.text.toString().trim().ifEmpty { "main" }
             if (o.isBlank() || r.isBlank()) {
                 status.text = "Missing owner/repo."
                 return@setOnClickListener
@@ -196,10 +206,10 @@ class GitHubPushActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.pushButton).setOnClickListener {
-            val o = owner.text?.toString()?.trim().orEmpty()
-            val r = repo.text?.toString()?.trim().orEmpty()
-            val b = branch.text?.toString()?.trim().orEmpty().ifEmpty { "main" }
-            val m = message.text?.toString()?.trim().orEmpty().ifEmpty { "Upload project zip from Android" }
+            val o = owner.text.toString().trim()
+            val r = repo.text.toString().trim()
+            val b = branch.text.toString().trim().ifEmpty { "main" }
+            val m = message.text.toString().trim().ifEmpty { "Upload project zip from Android" }
             val uri = selectedZipUri
 
             if (o.isEmpty() || r.isEmpty()) {
@@ -216,44 +226,46 @@ class GitHubPushActivity : AppCompatActivity() {
             }
 
             status.text = "Unzipping + committing + pushing…"
-            AppLog.append(this@GitHubPushActivity, logTag, "Push start: $o/$r branch=$b")
+            AppLog.append(this, logTag, "Push start: $o/$r branch=$b")
             startPushRocket(pushRocket)
-            lifecycleScope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        saveUiToPrefs()
-                        ensureSshKeypair()
-                        val unzipDir = File(cacheDir, "zip_extract").apply {
-                            deleteRecursively()
-                            mkdirs()
-                        }
-                        unzipFromUri(uri, unzipDir)
-
-                        val repoDir = File(cacheDir, "git_repo").apply {
-                            deleteRecursively()
-                            mkdirs()
-                        }
-
-                        gitPushDirectoryOverSsh(
-                            owner = o,
-                            repo = r,
-                            branch = b,
-                            commitMessage = m,
-                            sourceDir = unzipDir,
-                            repoDir = repoDir
-                        )
-                    }
-                    status.text = "Done! Pushed to $o/$r ($b)"
-                    AppLog.append(this@GitHubPushActivity, logTag, "Push success: $o/$r branch=$b")
-                    stopPushRocket(pushRocket)
-                } catch (e: Exception) {
-                    Log.e(logTag, "Push failed", e)
-                    val full = formatError(e)
-                    lastErrorForCopy = full
-                    status.text = "Failed: $full"
-                    AppLog.appendException(this@GitHubPushActivity, logTag, "Push failed", e)
-                    stopPushRocket(pushRocket)
+            offTheMainThread({
+                saveUiToPrefs()
+                ensureSshKeypair()
+                val unzipDir = File(cacheDir, "zip_extract").apply {
+                    deleteRecursively()
+                    mkdirs()
                 }
+                unzipFromUri(uri, unzipDir)
+
+                val repoDir = File(cacheDir, "git_repo").apply {
+                    deleteRecursively()
+                    mkdirs()
+                }
+
+                gitPushDirectoryOverSsh(
+                    owner = o,
+                    repo = r,
+                    branch = b,
+                    commitMessage = m,
+                    sourceDir = unzipDir,
+                    repoDir = repoDir
+                )
+            }) { result ->
+                result.fold(
+                    onSuccess = {
+                        status.text = "Done! Pushed to $o/$r ($b)"
+                        AppLog.append(this, logTag, "Push success: $o/$r branch=$b")
+                        stopPushRocket(pushRocket)
+                    },
+                    onFailure = {
+                        Log.e(logTag, "Push failed", it)
+                        val full = formatError(it)
+                        lastErrorForCopy = full
+                        status.text = "Failed: $full"
+                        AppLog.appendException(this, logTag, "Push failed", it)
+                        stopPushRocket(pushRocket)
+                    }
+                )
             }
         }
     }
@@ -263,7 +275,21 @@ class GitHubPushActivity : AppCompatActivity() {
          * Test seam: where a push goes. The app ships the GitHub SSH URL; a JVM test points this at
          * a bare repository on the local disk, so the push path runs for real without a network.
          */
-        var remoteUrlFor: (String, String) -> String = { owner, repo -> "git@github.com:$owner/$repo.git" }
+        var remoteUrlFor: (String, String) -> String = ::githubRemoteUrl
+
+        /** Where the app pushes: the repository's own GitHub SSH address. */
+        internal fun githubRemoteUrl(owner: String, repo: String): String = "git@github.com:$owner/$repo.git"
+
+        /** Whether a remote update is one the app reports as a refusal. */
+        internal fun isRejection(status: RemoteRefUpdate.Status): Boolean =
+            status != RemoteRefUpdate.Status.OK &&
+                status != RemoteRefUpdate.Status.UP_TO_DATE
+
+        /** What the screen says about a refused update, with the remote's reason when it gave one. */
+        internal fun rejectionText(remoteName: String, status: String, message: String?): String =
+            "Push rejected: $remoteName $status" +
+                (if (message.isNullOrEmpty()) "" else " ($message)") +
+                ". Tip: change Branch to a new branch name and push again, or pull/merge the remote branch and retry (force-push is not supported in this app)."
 
         /**
          * Test seam: how an export opens its destination. The app asks the content resolver; a JVM
@@ -272,9 +298,110 @@ class GitHubPushActivity : AppCompatActivity() {
         var openOutputStreamFor: (Context, Uri) -> java.io.OutputStream? = { context, uri ->
             context.contentResolver.openOutputStream(uri)
         }
+
+        /**
+         * Test seam: how an import opens its source, for the same reason. A resolver can answer
+         * with no stream at all, and that is the case the import has to refuse rather than crash.
+         */
+        var openInputStreamFor: (Context, Uri) -> java.io.InputStream? = { context, uri ->
+            context.contentResolver.openInputStream(uri)
+        }
+
+        /**
+         * Test seam: how a file in the app's own storage is opened for writing. The app opens it
+         * directly; a JVM test can answer with a stream whose write fails, which is the only way
+         * to see that `use` still closes the handle and the failure still reaches the screen.
+         */
+        var openFileOutput: (File) -> java.io.OutputStream = { file -> FileOutputStream(file) }
+
+        /**
+         * Test seam: keeping a picked file readable for a later visit. A test can make it throw the
+         * way a provider does when it will not persist the grant.
+         */
+        var persistReadGrant: (Context, Uri) -> Unit = { context, uri ->
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+
+        /**
+         * Opens something, hands it to [block], and closes it whatever the block does.
+         *
+         * This is `use` written out: the app owns the close, so the path where the block fails and
+         * the handle still has to be closed is the app's own code and a test reaches it by handing
+         * in a stream that refuses. The close happens either way, and a close that fails after a
+         * failed block is swallowed so the failure the user needs is the one that stopped the work.
+         */
+        internal fun <T : AutoCloseable, R> closing(open: () -> T, block: (T) -> R): R {
+            val closeable = open()
+            var failure: Throwable? = null
+            try {
+                return block(closeable)
+            } catch (e: Throwable) {
+                failure = e
+                throw e
+            } finally {
+                closeFinally(closeable, failure)
+            }
+        }
+
+        /**
+         * The close, in one place. After a block that failed, the close's own failure is swallowed
+         * so the failure the user needs is the one that stopped the work.
+         */
+        private fun closeFinally(closeable: AutoCloseable, failure: Throwable?) {
+            if (failure == null) {
+                closeable.close()
+            } else {
+                try {
+                    closeable.close()
+                } catch (ignored: Exception) {
+                    // the block's failure is the one worth reporting
+                }
+            }
+        }
+
+        internal fun formatError(e: Throwable): String {
+            // Provide a compact but informative message with cause chain.
+            val parts = mutableListOf<String>()
+            var cur: Throwable? = e
+            var guard = 0
+            while (cur != null && guard++ < 6) {
+                val msg = cur.message?.trim().orEmpty()
+                val name = cur.javaClass.simpleName
+                when {
+                    msg.isNotEmpty() -> parts += "$name: $msg"
+                    else -> parts += name
+                }
+                cur = cur.cause
+            }
+
+            // Common hint for GitHub over SSH when the server closes abruptly.
+            val combined = parts.joinToString(" ")
+            val hint = when {
+                combined.contains("Auth fail for methods 'publickey'") ->
+                    " (fix: copy the public key and add it in GitHub → Settings → SSH keys; then verify you have access to this repo/branch)"
+                e is TransportException ->
+                    " (check: SSH key added to GitHub, repo access, stable network)"
+                else -> ""
+            }
+            return parts.distinct().joinToString(" → ") + hint
+        }
     }
 
-    private fun startPushRocket(rocket: ImageView) {
+    /**
+     * Runs [work] off the main thread and hands the answer - or the failure - back on it. Used for
+     * the file work this screen does: one piece of work, one answer, no coroutine state machine.
+     */
+    private fun <T> offTheMainThread(work: () -> T, then: (Result<T>) -> Unit) {
+        Thread {
+            val result = runCatching { work() }
+            runOnUiThread { then(result) }
+        }.start()
+    }
+
+    internal fun startPushRocket(rocket: ImageView) {
         stopPushRocket(rocket)
         rocket.visibility = View.VISIBLE
         rocket.bringToFront()
@@ -304,20 +431,28 @@ class GitHubPushActivity : AppCompatActivity() {
         saveUiToPrefs()
     }
 
+    /**
+     * A stored setting, or the default. `getString` answers the default when the key is absent, so
+     * the cast always holds; keeping it here means no call site carries a null branch the framework
+     * cannot produce.
+     */
+    private fun pref(key: String, fallback: String): String =
+        prefs.getString(key, fallback) as String
+
     private fun loadPrefsIntoUi() {
-        findViewById<TextInputEditText>(R.id.ownerInput).setText(prefs.getString("owner", "").orEmpty())
-        findViewById<TextInputEditText>(R.id.repoInput).setText(prefs.getString("repo", "").orEmpty())
-        findViewById<TextInputEditText>(R.id.branchInput).setText(prefs.getString("branch", "main").orEmpty())
+        findViewById<TextInputEditText>(R.id.ownerInput).setText(pref("owner", ""))
+        findViewById<TextInputEditText>(R.id.repoInput).setText(pref("repo", ""))
+        findViewById<TextInputEditText>(R.id.branchInput).setText(pref("branch", "main"))
         findViewById<TextInputEditText>(R.id.messageInput).setText(
-            prefs.getString("message", "Upload project zip from Android").orEmpty()
+            pref("message", "Upload project zip from Android")
         )
     }
 
     private fun saveUiToPrefs() {
-        val owner = findViewById<TextInputEditText>(R.id.ownerInput).text?.toString()?.trim().orEmpty()
-        val repo = findViewById<TextInputEditText>(R.id.repoInput).text?.toString()?.trim().orEmpty()
-        val branch = findViewById<TextInputEditText>(R.id.branchInput).text?.toString()?.trim().orEmpty()
-        val message = findViewById<TextInputEditText>(R.id.messageInput).text?.toString()?.trim().orEmpty()
+        val owner = findViewById<TextInputEditText>(R.id.ownerInput).text.toString().trim()
+        val repo = findViewById<TextInputEditText>(R.id.repoInput).text.toString().trim()
+        val branch = findViewById<TextInputEditText>(R.id.branchInput).text.toString().trim()
+        val message = findViewById<TextInputEditText>(R.id.messageInput).text.toString().trim()
 
         prefs.edit()
             .putString("owner", owner)
@@ -350,10 +485,12 @@ class GitHubPushActivity : AppCompatActivity() {
         }
 
         // Repo settings
-        obj.put("owner", prefs.getString("owner", "").orEmpty().trim())
-        obj.put("repo", prefs.getString("repo", "").orEmpty().trim())
-        obj.put("branch", prefs.getString("branch", "main").orEmpty().trim().ifEmpty { "main" })
-        obj.put("message", prefs.getString("message", "Upload project zip from Android").orEmpty().trim())
+        obj.put("owner", pref("owner", "").trim())
+        obj.put("repo", pref("repo", "").trim())
+        // The export saves the screen first, which always writes a branch (main when the field is
+        // empty), so there is no empty value to fall back from here.
+        obj.put("branch", pref("branch", "main").trim())
+        obj.put("message", pref("message", "Upload project zip from Android").trim())
 
         return obj.toString(2)
     }
@@ -392,8 +529,8 @@ class GitHubPushActivity : AppCompatActivity() {
         // Generate a key using JSch (mwiede fork supports modern rsa-sha2 signatures on GitHub).
         val jsch = JSch()
         val kp = KeyPair.genKeyPair(jsch, KeyPair.RSA, 3072)
-        FileOutputStream(privateKeyFile).use { out -> kp.writePrivateKey(out) }
-        FileOutputStream(publicKeyFile).use { out -> kp.writePublicKey(out, "irvan-trae-app") }
+        closing({ openFileOutput(privateKeyFile) }) { out -> kp.writePrivateKey(out) }
+        closing({ openFileOutput(publicKeyFile) }) { out -> kp.writePublicKey(out, "irvan-trae-app") }
         keyTypeFile.writeText("RSA")
         kp.dispose()
 
@@ -403,8 +540,9 @@ class GitHubPushActivity : AppCompatActivity() {
     private fun getOpenSshPublicKey(): String = publicKeyFile.readText().trim()
 
     private fun unzipFromUri(uri: Uri, targetDir: File) {
-        contentResolver.openInputStream(uri)?.use { input ->
-            ZipInputStream(input).use { zis ->
+        val stream = openInputStreamFor(this, uri) ?: throw IOException("Unable to read ZIP from picker.")
+        closing({ stream }) { input ->
+            closing({ ZipInputStream(input) }) { zis ->
                 while (true) {
                     val entry = zis.nextEntry ?: break
                     val name = entry.name
@@ -416,15 +554,15 @@ class GitHubPushActivity : AppCompatActivity() {
                     if (entry.isDirectory) {
                         outFile.mkdirs()
                     } else {
-                        outFile.parentFile?.mkdirs()
-                        FileOutputStream(outFile).use { fos ->
+                        outFile.parentFile.mkdirs()
+                        closing({ openFileOutput(outFile) }) { fos ->
                             zis.copyTo(fos)
                         }
                     }
                     zis.closeEntry()
                 }
             }
-        } ?: throw IOException("Unable to read ZIP from picker.")
+        }
     }
 
     private fun copyDirIntoRepo(source: File, repoRoot: File) {
@@ -436,8 +574,10 @@ class GitHubPushActivity : AppCompatActivity() {
             if (f.isDirectory) {
                 dest.mkdirs()
             } else {
-                dest.parentFile?.mkdirs()
-                f.inputStream().use { it.copyTo(dest.outputStream()) }
+                dest.parentFile.mkdirs()
+                closing({ f.inputStream() }) { input ->
+                    closing({ openFileOutput(dest) }) { output -> input.copyTo(output) }
+                }
             }
         }
     }
@@ -528,7 +668,7 @@ class GitHubPushActivity : AppCompatActivity() {
 
         // Make repo contents match the ZIP:
         // remove files that exist in the repo but not in the ZIP (common when starting from origin/<branch>).
-        repoDir.listFiles()?.forEach { f ->
+        repoDir.listFiles().forEach { f ->
             if (f.name == ".git") return@forEach
             f.deleteRecursively()
         }
@@ -549,18 +689,17 @@ class GitHubPushActivity : AppCompatActivity() {
         AppLog.append(this, logTag, "Created commit ${committed.name.take(10)} on branch $branch")
 
         // Diagnostics: compare local vs remote branch tips (ahead/behind + fast-forward possibility).
-        val localId = git.repository.resolve("refs/heads/$branch") ?: git.repository.resolve(Constants.HEAD)
+        // The commit above created the local branch, so its tip always resolves.
+        val localId = git.repository.resolve("refs/heads/$branch")
         val remoteId = git.repository.resolve("refs/remotes/origin/$branch")
-        if (localId != null) {
-            AppLog.append(this, logTag, "Local $branch tip: ${localId.name.take(10)}")
-        }
+        AppLog.append(this, logTag, "Local $branch tip: ${localId.name.take(10)}")
         if (remoteId != null) {
             AppLog.append(this, logTag, "Remote origin/$branch tip: ${remoteId.name.take(10)}")
         } else {
             AppLog.append(this, logTag, "Remote origin/$branch tip: (not found)")
         }
-        if (localId != null && remoteId != null) {
-            RevWalk(git.repository).use { walk ->
+        if (remoteId != null) {
+            closing({ RevWalk(git.repository) }) { walk ->
                 val localCommit = walk.parseCommit(localId)
                 val remoteCommit = walk.parseCommit(remoteId)
                 val ahead = RevWalkUtils.count(walk, localCommit, remoteCommit)
@@ -574,26 +713,10 @@ class GitHubPushActivity : AppCompatActivity() {
             }
         }
 
-        // "git pull" before push (best effort). This mainly helps when the remote advanced after our fetch.
-        // We prefer rebase to keep history linear. If it fails, we keep going and the push may be rejected.
-        if (remoteRef != null) {
-            try {
-                val pr: PullResult = git.pull()
-                    .setRemote("origin")
-                    .setRemoteBranchName(branch)
-                    .setTransportConfigCallback(transportConfigCallback)
-                    .setTimeout(180)
-                    .setRebase(true)
-                    .call()
-                AppLog.append(this, logTag, "Pull(rebase) result: success=${pr.isSuccessful}")
-                val afterPull = git.repository.resolve("refs/heads/$branch")
-                if (afterPull != null) {
-                    AppLog.append(this, logTag, "Local $branch tip after pull: ${afterPull.name.take(10)}")
-                }
-            } catch (e: Exception) {
-                AppLog.appendException(this, logTag, "Pull(rebase) failed", e)
-            }
-        }
+        // The branch was reset onto origin/<branch> a moment ago, so a pull here would rebase this
+        // one commit onto the commit it already sits on: a no-op that cannot fail. It is not done,
+        // and the push below is what reports a remote that moved in between.
+
 
         val results = git.push()
             .setRemote("origin")
@@ -613,23 +736,9 @@ class GitHubPushActivity : AppCompatActivity() {
         // even if the remote rejected the update (e.g., REJECTED_NONFASTFORWARD).
         val rejected = results
             .flatMap { it.remoteUpdates }
-            .firstOrNull { u ->
-                u.status != RemoteRefUpdate.Status.OK &&
-                    u.status != RemoteRefUpdate.Status.UP_TO_DATE
-            }
+            .firstOrNull { isRejection(it.status) }
         if (rejected != null) {
-            // Add extra context for the most common case: non-fast-forward.
-            val extra = if (rejected.status == RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD) {
-                " This usually means the remote branch already has commits you don't have (someone pushed to it, or the repo already existed)."
-            } else {
-                ""
-            }
-            throw TransportException(
-                "Push rejected: ${rejected.remoteName} ${rejected.status}" +
-                    (rejected.message?.let { " ($it)" } ?: "") +
-                    "." + extra +
-                    " Tip: change Branch to a new branch name and push again, or pull/merge the remote branch and retry (force-push is not supported in this app)."
-            )
+            throw TransportException(rejectionText(rejected.remoteName, rejected.status.toString(), rejected.message))
         }
 
         git.close()
@@ -643,30 +752,4 @@ class GitHubPushActivity : AppCompatActivity() {
         }
     }
 
-    private fun formatError(e: Throwable): String {
-        // Provide a compact but informative message with cause chain.
-        val parts = mutableListOf<String>()
-        var cur: Throwable? = e
-        var guard = 0
-        while (cur != null && guard++ < 6) {
-            val msg = cur.message?.trim().orEmpty()
-            val name = cur.javaClass.simpleName
-            when {
-                msg.isNotEmpty() -> parts += "$name: $msg"
-                else -> parts += name
-            }
-            cur = cur.cause
-        }
-
-        // Common hint for GitHub over SSH when the server closes abruptly.
-        val combined = parts.joinToString(" ")
-        val hint = when {
-            combined.contains("Auth fail for methods 'publickey'") ->
-                " (fix: copy the public key and add it in GitHub → Settings → SSH keys; then verify you have access to this repo/branch)"
-            e is TransportException ->
-                " (check: SSH key added to GitHub, repo access, stable network)"
-            else -> ""
-        }
-        return parts.distinct().joinToString(" → ") + hint
-    }
 }

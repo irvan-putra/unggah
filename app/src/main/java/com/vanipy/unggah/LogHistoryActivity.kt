@@ -7,10 +7,6 @@ import android.os.Bundle
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class LogHistoryActivity : AppCompatActivity() {
 
@@ -21,26 +17,33 @@ class LogHistoryActivity : AppCompatActivity() {
         val logText = findViewById<TextView>(R.id.logText)
 
         fun refresh() {
-            lifecycleScope.launch {
-                val content = withContext(Dispatchers.IO) { AppLog.readAll(this@LogHistoryActivity) }
+            offTheMainThread({ AppLog.readAll(this) }) { content ->
                 logText.text = content.ifBlank { "(no logs yet)" }
             }
         }
 
         findViewById<Button>(R.id.copyAllButton).setOnClickListener {
-            val text = logText.text?.toString().orEmpty()
+            val text = logText.text.toString()
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("Unggah logs", text))
         }
 
         findViewById<Button>(R.id.clearButton).setOnClickListener {
-            lifecycleScope.launch {
-                withContext(Dispatchers.IO) { AppLog.clear(this@LogHistoryActivity) }
-                refresh()
-            }
+            offTheMainThread({ AppLog.clear(this) }) { refresh() }
         }
 
         refresh()
     }
-}
 
+    /**
+     * The log lives in a file, so reading it and clearing it happen off the main thread and the
+     * answer comes back to it. A plain thread is enough for one file and one answer, and it keeps
+     * the screen free of a coroutine whose suspended path nothing can take.
+     */
+    private fun <T> offTheMainThread(work: () -> T, then: (T) -> Unit) {
+        Thread {
+            val result = work()
+            runOnUiThread { then(result) }
+        }.start()
+    }
+}

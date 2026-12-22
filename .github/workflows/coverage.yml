@@ -34,11 +34,13 @@ jobs:
         run: chmod +x ./gradlew
       - name: Unit tests under coverage, then the report
         run: ./gradlew --no-daemon testDebugUnitTest jacocoTestReport
-      # Reporting only until the baseline is recorded from a run of this workflow; then this step
-      # loses the `|| true` and fails the run.
+      # The gate. The baseline in tools/coverage-baseline.json records every file's covered counts
+      # from a run of this workflow, and this step fails the run when any of them drops, when a file
+      # sits at zero, when a measure is not fully covered, or when coverage rose without the baseline
+      # following in the same change.
       - name: Coverage gate
         if: always()
-        run: python3 tools/coverage-ratchet.py || true
+        run: python3 tools/coverage-ratchet.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
