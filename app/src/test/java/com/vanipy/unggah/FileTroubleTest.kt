@@ -47,7 +47,7 @@ class FileTroubleTest {
         var closed = false
 
         override fun write(b: Int) {
-            throw java.io.IOException("the disk said no")
+            throw IllegalStateException()
         }
 
         override fun close() {
@@ -175,6 +175,31 @@ class FileTroubleTest {
 
             awaitStatus(activity, "Failed:")
             assertTrue("the stream was closed even though the write failed", opened!!.closed)
+        } finally {
+            GitHubPushActivity.remoteUrlFor = { owner, repo -> "git@github.com:$owner/$repo.git" }
+        }
+    }
+
+    @Test
+    fun `a copy into the repository that fails closes the handle and fails the push`() {
+        val zip = zipWith(mapOf("README.md" to "# sapi\n"))
+        GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
+        try {
+            val activity = create()
+            fillIn(activity)
+            activity.findViewById<Button>(R.id.generateKeyButton).performClick()
+            awaitStatus(activity, "SSH key ready")
+            pick(activity, zip)
+            // only the copy into the repository refuses; everything before it writes normally
+            opened = RefusingStream()
+            GitHubPushActivity.openFileOutput = { file ->
+                if (file.path.contains("git_repo")) opened!! else java.io.FileOutputStream(file)
+            }
+
+            activity.findViewById<Button>(R.id.pushButton).performClick()
+
+            awaitStatus(activity, "Failed:")
+            assertTrue("the stream was closed even though the copy failed", opened!!.closed)
         } finally {
             GitHubPushActivity.remoteUrlFor = { owner, repo -> "git@github.com:$owner/$repo.git" }
         }

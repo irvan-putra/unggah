@@ -523,7 +523,9 @@ class GitHubPushActivity : AppCompatActivity() {
                 dest.mkdirs()
             } else {
                 dest.parentFile.mkdirs()
-                f.inputStream().use { it.copyTo(openFileOutput(dest)) }
+                f.inputStream().use { input ->
+                    openFileOutput(dest).use { output -> input.copyTo(output) }
+                }
             }
         }
     }
