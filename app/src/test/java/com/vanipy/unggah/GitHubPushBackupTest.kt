@@ -219,6 +219,27 @@ class GitHubPushBackupTest {
     }
 
     @Test
+    fun `a zip the resolver cannot open says so before any push`() {
+        // The picker answers a URI whose stream is gone, which is what a revoked grant looks like.
+        GitHubPushActivity.openInputStreamFor = { _, _ -> null }
+        try {
+            val activity = create().get()
+            activity.findViewById<TextInputEditText>(R.id.ownerInput).setText("irvan-putra")
+            activity.findViewById<TextInputEditText>(R.id.repoInput).setText("sapi")
+            activity.findViewById<Button>(R.id.generateKeyButton).performClick()
+            awaitStatus(activity, "SSH key ready")
+
+            activity.findViewById<Button>(R.id.pickZipButton).performClick()
+            deliver(activity, "activity_rq#0", Activity.RESULT_OK, Intent().setData(Uri.parse("content://picked/gone.zip")))
+            activity.findViewById<Button>(R.id.pushButton).performClick()
+
+            awaitStatus(activity, "Unable to read ZIP from picker.")
+        } finally {
+            GitHubPushActivity.openInputStreamFor = { context, uri -> context.contentResolver.openInputStream(uri) }
+        }
+    }
+
+    @Test
     fun `a cancelled import does nothing`() {
         val activity = create().get()
 

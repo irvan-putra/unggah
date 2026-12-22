@@ -61,11 +61,16 @@ class GitHubPushActivity : AppCompatActivity() {
     private val pickZip = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         selectedZipUri = uri
         if (uri != null) {
-            // Persist permission so we can read it later.
-            contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
+            // Persist permission so we can read it later. Not being able to keep it must not stop
+            // this pick: the file can be read right now either way.
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (e: Exception) {
+                AppLog.appendException(this@GitHubPushActivity, logTag, "ZIP grant not persisted", e)
+            }
             findViewById<TextView>(R.id.selectedFile).text = uri.toString()
         } else {
             findViewById<TextView>(R.id.selectedFile).text = "(no file selected)"
@@ -426,7 +431,7 @@ class GitHubPushActivity : AppCompatActivity() {
     private fun getOpenSshPublicKey(): String = publicKeyFile.readText().trim()
 
     private fun unzipFromUri(uri: Uri, targetDir: File) {
-        contentResolver.openInputStream(uri)?.use { input ->
+        openInputStreamFor(this, uri)?.use { input ->
             ZipInputStream(input).use { zis ->
                 while (true) {
                     val entry = zis.nextEntry ?: break
