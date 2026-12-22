@@ -64,10 +64,7 @@ class GitHubPushActivity : AppCompatActivity() {
             // Persist permission so we can read it later. Not being able to keep it must not stop
             // this pick: the file can be read right now either way.
             try {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+                persistReadGrant(this, uri)
             } catch (e: Exception) {
                 AppLog.appendException(this@GitHubPushActivity, logTag, "ZIP grant not persisted", e)
             }
@@ -100,7 +97,7 @@ class GitHubPushActivity : AppCompatActivity() {
             // Keeping the grant is a convenience for a later visit; not being able to keep it must
             // not stop this import, which can read the file right now.
             try {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                persistReadGrant(this, uri)
             } catch (e: Exception) {
                 AppLog.appendException(this, logTag, "Import grant not persisted", e)
             }
@@ -298,6 +295,24 @@ class GitHubPushActivity : AppCompatActivity() {
             context.contentResolver.openInputStream(uri)
         }
 
+        /**
+         * Test seam: how a file in the app's own storage is opened for writing. The app opens it
+         * directly; a JVM test can answer with a stream whose write fails, which is the only way
+         * to see that `use` still closes the handle and the failure still reaches the screen.
+         */
+        var openFileOutput: (File) -> java.io.OutputStream = { file -> FileOutputStream(file) }
+
+        /**
+         * Test seam: keeping a picked file readable for a later visit. A test can make it throw the
+         * way a provider does when it will not persist the grant.
+         */
+        var persistReadGrant: (Context, Uri) -> Unit = { context, uri ->
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+
         internal fun formatError(e: Throwable): String {
             // Provide a compact but informative message with cause chain.
             val parts = mutableListOf<String>()
@@ -463,8 +478,8 @@ class GitHubPushActivity : AppCompatActivity() {
         // Generate a key using JSch (mwiede fork supports modern rsa-sha2 signatures on GitHub).
         val jsch = JSch()
         val kp = KeyPair.genKeyPair(jsch, KeyPair.RSA, 3072)
-        FileOutputStream(privateKeyFile).use { out -> kp.writePrivateKey(out) }
-        FileOutputStream(publicKeyFile).use { out -> kp.writePublicKey(out, "irvan-trae-app") }
+        openFileOutput(privateKeyFile).use { out -> kp.writePrivateKey(out) }
+        openFileOutput(publicKeyFile).use { out -> kp.writePublicKey(out, "irvan-trae-app") }
         keyTypeFile.writeText("RSA")
         kp.dispose()
 
@@ -488,7 +503,7 @@ class GitHubPushActivity : AppCompatActivity() {
                         outFile.mkdirs()
                     } else {
                         outFile.parentFile.mkdirs()
-                        FileOutputStream(outFile).use { fos ->
+                        openFileOutput(outFile).use { fos ->
                             zis.copyTo(fos)
                         }
                     }
@@ -508,7 +523,7 @@ class GitHubPushActivity : AppCompatActivity() {
                 dest.mkdirs()
             } else {
                 dest.parentFile.mkdirs()
-                f.inputStream().use { it.copyTo(dest.outputStream()) }
+                f.inputStream().use { it.copyTo(openFileOutput(dest)) }
             }
         }
     }

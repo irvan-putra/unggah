@@ -1,0 +1,222 @@
+package com.vanipy.unggah
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Looper
+import android.widget.Button
+import android.widget.TextView
+import androidx.activity.result.ActivityResultRegistry
+import com.google.android.material.textfield.TextInputEditText
+import org.eclipse.jgit.api.Git
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+import java.io.FileInputStream
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * The file work when a write fails halfway.
+ *
+ * Every write in this app goes through `use`, which closes the handle even when the write throws.
+ * Nothing in the app makes a write throw on a healthy phone, so the stream is handed in from the
+ * test: it refuses on the first write and records that it was closed. That is what proves the
+ * handle is not leaked and that the failure reaches the screen instead of a half-written file.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class FileTroubleTest {
+    private lateinit var context: Context
+    private lateinit var bare: File
+
+    /** A stream that refuses to be written to, and says whether it was closed. */
+    private class RefusingStream : OutputStream() {
+        var closed = false
+
+        override fun write(b: Int) {
+            throw java.io.IOException("the disk said no")
+        }
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    private var opened: RefusingStream? = null
+    private val realOpenFileOutput = GitHubPushActivity.openFileOutput
+    private val realPersistReadGrant = GitHubPushActivity.persistReadGrant
+
+    @Before
+    fun setUp() {
+        context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("github_push", Context.MODE_PRIVATE).edit().clear().commit()
+        AppLog.clear(context)
+        context.filesDir.resolve("ssh").deleteRecursively()
+        bare = File(context.filesDir, "remote.git")
+        Git.init().setBare(true).setDirectory(bare).call().close()
+    }
+
+    @After
+    fun resetSeams() {
+        GitHubPushActivity.openFileOutput = realOpenFileOutput
+        GitHubPushActivity.persistReadGrant = realPersistReadGrant
+    }
+
+    private fun create(): GitHubPushActivity {
+        val activity = Robolectric.buildActivity(GitHubPushActivity::class.java)
+            .create().start().resume().visible().get()
+        shadowOf(Looper.getMainLooper()).idle()
+        return activity
+    }
+
+    private fun GitHubPushActivity.status() = findViewById<TextView>(R.id.statusText).text.toString()
+
+    private fun registryOf(activity: GitHubPushActivity): ActivityResultRegistry {
+        val field = androidx.activity.ComponentActivity::class.java
+            .getDeclaredField("mActivityResultRegistry")
+        field.isAccessible = true
+        return field.get(activity) as ActivityResultRegistry
+    }
+
+    private fun deliver(activity: GitHubPushActivity, key: String, resultCode: Int, data: Intent?) {
+        val codes = ActivityResultRegistry::class.java.getDeclaredField("mKeyToRc")
+        codes.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val map = codes.get(registryOf(activity)) as Map<String, Int>
+        val code = map[key]
+        if (code == null) {
+            fail("No launcher registered as $key")
+            return
+        }
+        registryOf(activity).dispatchResult(code, resultCode, data)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun awaitStatus(activity: GitHubPushActivity, part: String) {
+        val deadline = System.currentTimeMillis() + 15000
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (activity.status().contains(part)) return
+            Thread.sleep(10)
+        }
+        fail("Status was: " + activity.status() + " | log: " + AppLog.readAll(context).takeLast(800))
+    }
+
+    private fun zipWith(files: Map<String, String>): File {
+        val zip = File(context.filesDir, "project.zip")
+        ZipOutputStream(zip.outputStream()).use { out ->
+            for ((name, body) in files) {
+                out.putNextEntry(ZipEntry(name))
+                out.write(body.toByteArray())
+                out.closeEntry()
+            }
+        }
+        return zip
+    }
+
+    private fun pick(activity: GitHubPushActivity, zip: File): Uri {
+        val uri = Uri.parse("content://picked/trouble.zip")
+        shadowOf(context.contentResolver).registerInputStream(uri, FileInputStream(zip))
+        activity.findViewById<Button>(R.id.pickZipButton).performClick()
+        deliver(activity, "activity_rq#0", Activity.RESULT_OK, Intent().setData(uri))
+        return uri
+    }
+
+    private fun fillIn(activity: GitHubPushActivity) {
+        activity.findViewById<TextInputEditText>(R.id.ownerInput).setText("irvan-putra")
+        activity.findViewById<TextInputEditText>(R.id.repoInput).setText("sapi")
+        activity.findViewById<TextInputEditText>(R.id.branchInput).setText("main")
+        activity.findViewById<TextInputEditText>(R.id.messageInput).setText("From the phone")
+    }
+
+    @Test
+    fun `a key that cannot be written closes the handle and says so`() {
+        opened = RefusingStream()
+        GitHubPushActivity.openFileOutput = { opened!! }
+        val activity = create()
+
+        activity.findViewById<Button>(R.id.generateKeyButton).performClick()
+
+        awaitStatus(activity, "Key generation failed:")
+        assertTrue("the stream was closed even though the write failed", opened!!.closed)
+    }
+
+    @Test
+    fun `a zip that cannot be written to disk closes the handle and fails the push`() {
+        val zip = zipWith(mapOf("README.md" to "# sapi\n"))
+        opened = RefusingStream()
+        GitHubPushActivity.openFileOutput = { opened!! }
+        GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
+        try {
+            val activity = create()
+            fillIn(activity)
+            activity.findViewById<Button>(R.id.generateKeyButton).performClick()
+            // the key needs a working stream; only the unzip gets the refusing one
+            GitHubPushActivity.openFileOutput = realOpenFileOutput
+            awaitStatus(activity, "SSH key ready")
+            pick(activity, zip)
+            opened = RefusingStream()
+            GitHubPushActivity.openFileOutput = { opened!! }
+
+            activity.findViewById<Button>(R.id.pushButton).performClick()
+
+            awaitStatus(activity, "Failed:")
+            assertTrue("the stream was closed even though the write failed", opened!!.closed)
+        } finally {
+            GitHubPushActivity.remoteUrlFor = { owner, repo -> "git@github.com:$owner/$repo.git" }
+        }
+    }
+
+    @Test
+    fun `a grant that will not persist does not stop the pick`() {
+        val zip = zipWith(mapOf("README.md" to "# sapi\n"))
+        GitHubPushActivity.persistReadGrant = { _, _ -> throw SecurityException("no grant for you") }
+        val activity = create()
+
+        val uri = pick(activity, zip)
+
+        assertEquals(
+            "the picked file is still the one the screen holds",
+            uri.toString(),
+            activity.findViewById<TextView>(R.id.selectedFile).text.toString()
+        )
+        assertTrue(
+            "and the refusal is in the log",
+            AppLog.readAll(context).contains("ZIP grant not persisted")
+        )
+    }
+
+    @Test
+    fun `a grant that will not persist does not stop the import`() {
+        val source = File(context.filesDir, "trouble-backup.json")
+        source.writeText("""{"owner":"still-here","repo":"repo","branch":"main"}""")
+        GitHubPushActivity.persistReadGrant = { _, _ -> throw SecurityException("no grant for you") }
+        val activity = create()
+
+        activity.findViewById<Button>(R.id.importBackupButton).performClick()
+        deliver(activity, "activity_rq#2", Activity.RESULT_OK, Intent().setData(Uri.fromFile(source)))
+
+        awaitStatus(activity, "Backup imported.")
+        assertEquals(
+            "still-here",
+            activity.findViewById<TextInputEditText>(R.id.ownerInput).text.toString()
+        )
+        assertTrue(
+            "and the refusal is in the log",
+            AppLog.readAll(context).contains("Import grant not persisted")
+        )
+    }
+}
