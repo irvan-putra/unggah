@@ -213,6 +213,14 @@ class GitHubPushActivityTest {
     }
 
     @Test
+    fun `the shipped remote address is github over ssh`() {
+        assertEquals(
+            "git@github.com:irvan-putra/unggah.git",
+            GitHubPushActivity.remoteUrlFor("irvan-putra", "unggah")
+        )
+    }
+
+    @Test
     fun `opening on github needs an owner and repo`() {
         val activity = create().get()
 

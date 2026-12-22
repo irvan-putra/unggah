@@ -43,7 +43,7 @@ class FileTroubleTest {
     private lateinit var bare: File
 
     /** A stream that refuses to be written to, and says whether it was closed. */
-    private class RefusingStream : OutputStream() {
+    private class RefusingStream(private val failOnClose: Boolean = false) : OutputStream() {
         var closed = false
 
         override fun write(b: Int) {
@@ -52,6 +52,7 @@ class FileTroubleTest {
 
         override fun close() {
             closed = true
+            if (failOnClose) throw java.io.IOException("the close failed too")
         }
     }
 
@@ -203,6 +204,20 @@ class FileTroubleTest {
         } finally {
             GitHubPushActivity.remoteUrlFor = { owner, repo -> "git@github.com:$owner/$repo.git" }
         }
+    }
+
+    @Test
+    fun `a stream that fails to close as well as to write still reports the write`() {
+        // `use` swallows a close failure when the block already failed; the failure the user needs
+        // is the one that stopped the work, not the tidy-up.
+        opened = RefusingStream(failOnClose = true)
+        GitHubPushActivity.openFileOutput = { opened!! }
+        val activity = create()
+
+        activity.findViewById<Button>(R.id.generateKeyButton).performClick()
+
+        awaitStatus(activity, "Key generation failed:")
+        assertTrue("the handle was closed even though the close failed", opened!!.closed)
     }
 
     @Test
