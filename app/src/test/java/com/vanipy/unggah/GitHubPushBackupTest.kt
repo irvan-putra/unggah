@@ -122,6 +122,7 @@ class GitHubPushBackupTest {
     @Test
     fun `an export the resolver cannot open says so and writes nothing`() {
         // The seam answers with no stream, which is what a picker that lost its grant looks like.
+        val realOpen = GitHubPushActivity.openOutputStreamFor
         GitHubPushActivity.openOutputStreamFor = { _, _ -> null }
         try {
             val activity = create().get()
@@ -136,9 +137,7 @@ class GitHubPushBackupTest {
 
             awaitStatus(activity, "Export failed: Unable to write backup file.")
         } finally {
-            GitHubPushActivity.openOutputStreamFor = { context, uri ->
-                context.contentResolver.openOutputStream(uri)
-            }
+            GitHubPushActivity.openOutputStreamFor = realOpen
         }
     }
 
@@ -207,6 +206,7 @@ class GitHubPushBackupTest {
         val activity = create().get()
 
         // The resolver answers with no stream at all, which is what a file that has gone looks like.
+        val realRead = GitHubPushActivity.openInputStreamFor
         GitHubPushActivity.openInputStreamFor = { _, _ -> null }
         try {
             activity.findViewById<Button>(R.id.importBackupButton).performClick()
@@ -214,7 +214,7 @@ class GitHubPushBackupTest {
 
             awaitStatus(activity, "Import failed: Unable to read backup file.")
         } finally {
-            GitHubPushActivity.openInputStreamFor = { context, uri -> context.contentResolver.openInputStream(uri) }
+            GitHubPushActivity.openInputStreamFor = realRead
         }
     }
 
@@ -239,6 +239,7 @@ class GitHubPushBackupTest {
     @Test
     fun `a zip the resolver cannot open says so before any push`() {
         // The picker answers a URI whose stream is gone, which is what a revoked grant looks like.
+        val realRead = GitHubPushActivity.openInputStreamFor
         GitHubPushActivity.openInputStreamFor = { _, _ -> null }
         try {
             val activity = create().get()
@@ -253,7 +254,7 @@ class GitHubPushBackupTest {
 
             awaitStatus(activity, "Unable to read ZIP from picker.")
         } finally {
-            GitHubPushActivity.openInputStreamFor = { context, uri -> context.contentResolver.openInputStream(uri) }
+            GitHubPushActivity.openInputStreamFor = realRead
         }
     }
 
