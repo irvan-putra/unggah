@@ -50,9 +50,11 @@ class GitHubPushGitTest {
         Git.init().setBare(true).setDirectory(bare).call().close()
     }
 
+    private val realRemoteUrlFor = GitHubPushActivity.remoteUrlFor
+
     @After
     fun resetRemote() {
-        GitHubPushActivity.remoteUrlFor = { owner, repo -> "git@github.com:$owner/$repo.git" }
+        GitHubPushActivity.remoteUrlFor = realRemoteUrlFor
     }
 
     private fun create(): org.robolectric.android.controller.ActivityController<GitHubPushActivity> {
@@ -111,6 +113,12 @@ class GitHubPushGitTest {
             out.putNextEntry(ZipEntry("nested/escape.txt"))
             out.write("nested file".toByteArray())
             out.closeEntry()
+            out.putNextEntry(ZipEntry("../outside.txt"))
+            out.write("must not land outside".toByteArray())
+            out.closeEntry()
+            out.putNextEntry(ZipEntry(".git/config"))
+            out.write("must not overwrite the repository".toByteArray())
+            out.closeEntry()
         }
         return zip
     }
@@ -162,6 +170,8 @@ class GitHubPushGitTest {
         assertEquals("hello from the phone", files["app/main.txt"])
         assertEquals("nested file", files["nested/escape.txt"])
         assertTrue("the __MACOSX entry must not be pushed", files.keys.none { it.startsWith("__MACOSX") })
+        assertTrue("an entry that climbs out must not be pushed", files.keys.none { it.contains("outside") })
+        assertTrue("the repository's own .git must not be pushed", files.keys.none { it.startsWith(".git/") })
     }
 
     @Test
@@ -214,6 +224,29 @@ class GitHubPushGitTest {
                 "Upload project zip from Android",
                 git.repository.parseCommit(main).fullMessage.trim()
             )
+        }
+    }
+
+    @Test
+    fun `a user home of spaces is replaced too`() {
+        val saved = System.getProperty("user.home")
+        System.setProperty("user.home", "   ")
+        try {
+            GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
+            val zip = zipWith(mapOf("README.md" to "# sapi\n"))
+            val uri = Uri.parse("content://picked/blankhome.zip")
+            shadowOf(context.contentResolver).registerInputStream(uri, FileInputStream(zip))
+            val activity = create().get()
+
+            startPush(activity, uri)
+
+            awaitStatus(activity, "Done! Pushed")
+            assertTrue(
+                "a blank home is replaced by the app's own",
+                System.getProperty("user.home")?.isNotBlank() == true
+            )
+        } finally {
+            System.setProperty("user.home", saved ?: System.getProperty("java.io.tmpdir"))
         }
     }
 

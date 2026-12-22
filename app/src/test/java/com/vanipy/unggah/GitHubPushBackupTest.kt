@@ -315,6 +315,24 @@ class GitHubPushBackupTest {
     }
 
     @Test
+    fun `a pick that hands back a file address still works`() {
+        // A third-party picker can answer with a file: address, which cannot be persisted as a
+        // grant. The pick must still work: the file is readable right now.
+        val activity = create().get()
+        val source = File(context.filesDir, "file-address.json")
+        source.writeText("""{"owner":"from-file","repo":"repo","branch":"main"}""")
+
+        activity.findViewById<Button>(R.id.importBackupButton).performClick()
+        deliver(activity, "activity_rq#2", Activity.RESULT_OK, Intent().setData(Uri.fromFile(source)))
+
+        awaitStatus(activity, "Backup imported.")
+        assertEquals(
+            "from-file",
+            activity.findViewById<TextInputEditText>(R.id.ownerInput).text.toString()
+        )
+    }
+
+    @Test
     fun `a cancelled import does nothing`() {
         val activity = create().get()
 
