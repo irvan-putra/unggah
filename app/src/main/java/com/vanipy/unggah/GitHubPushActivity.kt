@@ -79,46 +79,47 @@ class GitHubPushActivity : AppCompatActivity() {
 
     private val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@registerForActivityResult
-        lifecycleScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    // Make sure the latest UI values are persisted before exporting.
-                    saveUiToPrefs()
-                    val json = buildBackupJson()
-                    openOutputStreamFor(this@GitHubPushActivity, uri)?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
-                    } ?: throw IOException("Unable to write backup file.")
-                }
-                findViewById<TextView>(R.id.statusText).text = "Backup exported."
-            } catch (e: Exception) {
-                findViewById<TextView>(R.id.statusText).text = "Export failed: ${e.message ?: e.javaClass.simpleName}"
-            }
+        offTheMainThread({
+            // Make sure the latest UI values are persisted before exporting.
+            saveUiToPrefs()
+            val json = buildBackupJson()
+            openOutputStreamFor(this, uri)?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+            } ?: throw IOException("Unable to write backup file.")
+        }) { result ->
+            findViewById<TextView>(R.id.statusText).text = result.fold(
+                onSuccess = { "Backup exported." },
+                onFailure = { "Export failed: ${it.message ?: it.javaClass.simpleName}" }
+            )
         }
     }
 
     private val importBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
-        lifecycleScope.launch {
+        offTheMainThread({
+            // Keeping the grant is a convenience for a later visit; not being able to keep it must
+            // not stop this import, which can read the file right now.
             try {
-                withContext(Dispatchers.IO) {
-                    // Keeping the grant is a convenience for a later visit; not being able to keep
-                    // it must not stop this import, which can read the file right now.
-                    try {
-                        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    } catch (e: Exception) {
-                        AppLog.appendException(this@GitHubPushActivity, logTag, "Import grant not persisted", e)
-                    }
-                    val json = openInputStreamFor(this@GitHubPushActivity, uri)
-                        ?.use { it.readBytes().toString(Charsets.UTF_8) }
-                        ?: throw IOException("Unable to read backup file.")
-                    restoreFromBackupJson(json)
-                }
-                loadPrefsIntoUi()
-                updateKeyUi()
-                findViewById<TextView>(R.id.statusText).text = "Backup imported."
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (e: Exception) {
-                findViewById<TextView>(R.id.statusText).text = "Import failed: ${e.message ?: e.javaClass.simpleName}"
+                AppLog.appendException(this, logTag, "Import grant not persisted", e)
             }
+            val json = openInputStreamFor(this, uri)
+                ?.use { it.readBytes().toString(Charsets.UTF_8) }
+                ?: throw IOException("Unable to read backup file.")
+            restoreFromBackupJson(json)
+        }) { result ->
+            result.fold(
+                onSuccess = {
+                    loadPrefsIntoUi()
+                    updateKeyUi()
+                    findViewById<TextView>(R.id.statusText).text = "Backup imported."
+                },
+                onFailure = {
+                    findViewById<TextView>(R.id.statusText).text =
+                        "Import failed: ${it.message ?: it.javaClass.simpleName}"
+                }
+            )
         }
     }
 
@@ -143,17 +144,19 @@ class GitHubPushActivity : AppCompatActivity() {
         updateKeyUi()
 
         findViewById<Button>(R.id.generateKeyButton).setOnClickListener {
-            lifecycleScope.launch {
-                try {
-                    val pub = withContext(Dispatchers.IO) { ensureSshKeypair() }
-                    publicKeyText.text = pub
-                    copyKeyBtn.isEnabled = true
-                    status.text = "SSH key ready. Add it to GitHub → Settings → SSH keys."
-                    AppLog.append(this@GitHubPushActivity, logTag, "Generated SSH key")
-                } catch (e: Exception) {
-                    status.text = "Key generation failed: ${e.message ?: e.javaClass.simpleName}"
-                    AppLog.appendException(this@GitHubPushActivity, logTag, "Key generation failed", e)
-                }
+            offTheMainThread({ ensureSshKeypair() }) { result ->
+                result.fold(
+                    onSuccess = { pub ->
+                        publicKeyText.text = pub
+                        copyKeyBtn.isEnabled = true
+                        status.text = "SSH key ready. Add it to GitHub → Settings → SSH keys."
+                        AppLog.append(this, logTag, "Generated SSH key")
+                    },
+                    onFailure = {
+                        status.text = "Key generation failed: ${it.message ?: it.javaClass.simpleName}"
+                        AppLog.appendException(this, logTag, "Key generation failed", it)
+                    }
+                )
             }
         }
 
@@ -319,6 +322,17 @@ class GitHubPushActivity : AppCompatActivity() {
             }
             return parts.distinct().joinToString(" → ") + hint
         }
+    }
+
+    /**
+     * Runs [work] off the main thread and hands the answer - or the failure - back on it. Used for
+     * the file work this screen does: one piece of work, one answer, no coroutine state machine.
+     */
+    private fun <T> offTheMainThread(work: () -> T, then: (Result<T>) -> Unit) {
+        Thread {
+            val result = runCatching { work() }
+            runOnUiThread { then(result) }
+        }.start()
     }
 
     private fun startPushRocket(rocket: ImageView) {
