@@ -231,44 +231,46 @@ class GitHubPushActivity : AppCompatActivity() {
             }
 
             status.text = "Unzipping + committing + pushing…"
-            AppLog.append(this@GitHubPushActivity, logTag, "Push start: $o/$r branch=$b")
+            AppLog.append(this, logTag, "Push start: $o/$r branch=$b")
             startPushRocket(pushRocket)
-            lifecycleScope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        saveUiToPrefs()
-                        ensureSshKeypair()
-                        val unzipDir = File(cacheDir, "zip_extract").apply {
-                            deleteRecursively()
-                            mkdirs()
-                        }
-                        unzipFromUri(uri, unzipDir)
-
-                        val repoDir = File(cacheDir, "git_repo").apply {
-                            deleteRecursively()
-                            mkdirs()
-                        }
-
-                        gitPushDirectoryOverSsh(
-                            owner = o,
-                            repo = r,
-                            branch = b,
-                            commitMessage = m,
-                            sourceDir = unzipDir,
-                            repoDir = repoDir
-                        )
-                    }
-                    status.text = "Done! Pushed to $o/$r ($b)"
-                    AppLog.append(this@GitHubPushActivity, logTag, "Push success: $o/$r branch=$b")
-                    stopPushRocket(pushRocket)
-                } catch (e: Exception) {
-                    Log.e(logTag, "Push failed", e)
-                    val full = formatError(e)
-                    lastErrorForCopy = full
-                    status.text = "Failed: $full"
-                    AppLog.appendException(this@GitHubPushActivity, logTag, "Push failed", e)
-                    stopPushRocket(pushRocket)
+            offTheMainThread({
+                saveUiToPrefs()
+                ensureSshKeypair()
+                val unzipDir = File(cacheDir, "zip_extract").apply {
+                    deleteRecursively()
+                    mkdirs()
                 }
+                unzipFromUri(uri, unzipDir)
+
+                val repoDir = File(cacheDir, "git_repo").apply {
+                    deleteRecursively()
+                    mkdirs()
+                }
+
+                gitPushDirectoryOverSsh(
+                    owner = o,
+                    repo = r,
+                    branch = b,
+                    commitMessage = m,
+                    sourceDir = unzipDir,
+                    repoDir = repoDir
+                )
+            }) { result ->
+                result.fold(
+                    onSuccess = {
+                        status.text = "Done! Pushed to $o/$r ($b)"
+                        AppLog.append(this, logTag, "Push success: $o/$r branch=$b")
+                        stopPushRocket(pushRocket)
+                    },
+                    onFailure = {
+                        Log.e(logTag, "Push failed", it)
+                        val full = formatError(it)
+                        lastErrorForCopy = full
+                        status.text = "Failed: $full"
+                        AppLog.appendException(this, logTag, "Push failed", it)
+                        stopPushRocket(pushRocket)
+                    }
+                )
             }
         }
     }
