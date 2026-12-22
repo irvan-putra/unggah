@@ -190,6 +190,34 @@ class GitHubPushGitTest {
     }
 
     @Test
+    fun `an empty branch and message fall back to main and the default message`() {
+        GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
+        val zip = zipWith(mapOf("README.md" to "# sapi\n"))
+        val uri = Uri.parse("content://picked/defaults.zip")
+        shadowOf(context.contentResolver).registerInputStream(uri, FileInputStream(zip))
+        val activity = create().get()
+        activity.findViewById<TextInputEditText>(R.id.ownerInput).setText("irvan-putra")
+        activity.findViewById<TextInputEditText>(R.id.repoInput).setText("sapi")
+        activity.findViewById<TextInputEditText>(R.id.branchInput).setText("")
+        activity.findViewById<TextInputEditText>(R.id.messageInput).setText("   ")
+        activity.findViewById<Button>(R.id.generateKeyButton).performClick()
+        awaitStatus(activity, "SSH key ready")
+        activity.findViewById<Button>(R.id.pickZipButton).performClick()
+        deliver(activity, "activity_rq#0", Activity.RESULT_OK, Intent().setData(uri))
+
+        activity.findViewById<Button>(R.id.pushButton).performClick()
+
+        awaitStatus(activity, "Done! Pushed to irvan-putra/sapi (main)")
+        Git.open(bare).use { git ->
+            val main = git.repository.resolve("refs/heads/main")
+            assertEquals(
+                "Upload project zip from Android",
+                git.repository.parseCommit(main).fullMessage.trim()
+            )
+        }
+    }
+
+    @Test
     fun `a push the remote refuses is reported as a refusal, not as success`() {
         GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
         // A ref whose path makes refs/heads/main impossible to create: the remote refuses the

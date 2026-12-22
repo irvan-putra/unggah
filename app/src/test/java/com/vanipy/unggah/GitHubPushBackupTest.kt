@@ -219,6 +219,24 @@ class GitHubPushBackupTest {
     }
 
     @Test
+    fun `an export with an empty branch writes main into the backup`() {
+        val activity = create().get()
+        activity.findViewById<TextInputEditText>(R.id.ownerInput).setText("irvan-putra")
+        activity.findViewById<TextInputEditText>(R.id.repoInput).setText("sapi")
+        activity.findViewById<TextInputEditText>(R.id.branchInput).setText("")
+        val target = File(context.filesDir, "empty-branch.json")
+
+        activity.findViewById<Button>(R.id.exportBackupButton).performClick()
+        deliver(activity, "activity_rq#1", Activity.RESULT_OK, Intent().setData(Uri.fromFile(target)))
+
+        awaitStatus(activity, "Backup exported.")
+        assertTrue(
+            "the backup names main rather than an empty branch",
+            target.readText().contains("\"branch\": \"main\"")
+        )
+    }
+
+    @Test
     fun `a zip the resolver cannot open says so before any push`() {
         // The picker answers a URI whose stream is gone, which is what a revoked grant looks like.
         GitHubPushActivity.openInputStreamFor = { _, _ -> null }
