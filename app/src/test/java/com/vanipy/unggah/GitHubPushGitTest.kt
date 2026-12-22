@@ -165,6 +165,31 @@ class GitHubPushGitTest {
     }
 
     @Test
+    fun `a push works on a phone that has no user home`() {
+        // Android does not always carry a user.home, which JGit needs for its config. The app sets
+        // one from its own files directory rather than failing the push.
+        val saved = System.getProperty("user.home")
+        System.clearProperty("user.home")
+        try {
+            GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
+            val zip = zipWith(mapOf("README.md" to "# sapi\n"))
+            val uri = Uri.parse("content://picked/nohome.zip")
+            shadowOf(context.contentResolver).registerInputStream(uri, FileInputStream(zip))
+            val activity = create().get()
+
+            startPush(activity, uri)
+
+            awaitStatus(activity, "Done! Pushed")
+            assertTrue(
+                "the app set a home for JGit",
+                System.getProperty("user.home")?.isNotBlank() == true
+            )
+        } finally {
+            System.setProperty("user.home", saved ?: System.getProperty("java.io.tmpdir"))
+        }
+    }
+
+    @Test
     fun `a push the remote refuses is reported as a refusal, not as success`() {
         GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
         // A ref whose path makes refs/heads/main impossible to create: the remote refuses the

@@ -444,7 +444,7 @@ class GitHubPushActivity : AppCompatActivity() {
                     if (entry.isDirectory) {
                         outFile.mkdirs()
                     } else {
-                        outFile.parentFile?.mkdirs()
+                        outFile.parentFile.mkdirs()
                         FileOutputStream(outFile).use { fos ->
                             zis.copyTo(fos)
                         }
@@ -464,7 +464,7 @@ class GitHubPushActivity : AppCompatActivity() {
             if (f.isDirectory) {
                 dest.mkdirs()
             } else {
-                dest.parentFile?.mkdirs()
+                dest.parentFile.mkdirs()
                 f.inputStream().use { it.copyTo(dest.outputStream()) }
             }
         }
