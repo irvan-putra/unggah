@@ -96,8 +96,15 @@ class GitHubPushActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    val json = contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                    // Keeping the grant is a convenience for a later visit; not being able to keep
+                    // it must not stop this import, which can read the file right now.
+                    try {
+                        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (e: Exception) {
+                        AppLog.appendException(this@GitHubPushActivity, logTag, "Import grant not persisted", e)
+                    }
+                    val json = openInputStreamFor(this@GitHubPushActivity, uri)
+                        ?.use { it.readBytes().toString(Charsets.UTF_8) }
                         ?: throw IOException("Unable to read backup file.")
                     restoreFromBackupJson(json)
                 }
@@ -271,6 +278,14 @@ class GitHubPushActivity : AppCompatActivity() {
          */
         var openOutputStreamFor: (Context, Uri) -> java.io.OutputStream? = { context, uri ->
             context.contentResolver.openOutputStream(uri)
+        }
+
+        /**
+         * Test seam: how an import opens its source, for the same reason. A resolver can answer
+         * with no stream at all, and that is the case the import has to refuse rather than crash.
+         */
+        var openInputStreamFor: (Context, Uri) -> java.io.InputStream? = { context, uri ->
+            context.contentResolver.openInputStream(uri)
         }
     }
 

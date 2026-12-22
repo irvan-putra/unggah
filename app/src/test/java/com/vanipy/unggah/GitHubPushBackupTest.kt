@@ -206,9 +206,25 @@ class GitHubPushBackupTest {
     fun `an import that cannot read says so`() {
         val activity = create().get()
 
-        activity.findViewById<Button>(R.id.importBackupButton).performClick()
-        deliver(activity, "activity_rq#2", Activity.RESULT_OK, Intent().setData(Uri.parse("content://backup/missing.json")))
+        // The resolver answers with no stream at all, which is what a file that has gone looks like.
+        GitHubPushActivity.openInputStreamFor = { _, _ -> null }
+        try {
+            activity.findViewById<Button>(R.id.importBackupButton).performClick()
+            deliver(activity, "activity_rq#2", Activity.RESULT_OK, Intent().setData(Uri.parse("content://backup/missing.json")))
 
-        awaitStatus(activity, "Import failed:")
+            awaitStatus(activity, "Import failed: Unable to read backup file.")
+        } finally {
+            GitHubPushActivity.openInputStreamFor = { context, uri -> context.contentResolver.openInputStream(uri) }
+        }
+    }
+
+    @Test
+    fun `a cancelled import does nothing`() {
+        val activity = create().get()
+
+        activity.findViewById<Button>(R.id.importBackupButton).performClick()
+        deliver(activity, "activity_rq#2", Activity.RESULT_CANCELED, null)
+
+        assertEquals("Idle", activity.status())
     }
 }
