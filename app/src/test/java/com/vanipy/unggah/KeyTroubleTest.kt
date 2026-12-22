@@ -54,6 +54,54 @@ class KeyTroubleTest {
 
     private fun GitHubPushActivity.status() = findViewById<TextView>(R.id.statusText).text.toString()
 
+    private fun GitHubPushActivity.deliverZipPick(key: String, zip: File) {
+        val uri = android.net.Uri.parse("content://picked/half.zip")
+        shadowOf(context.contentResolver).registerInputStream(uri, java.io.FileInputStream(zip))
+        findViewById<Button>(R.id.pickZipButton).performClick()
+        activityResult(key, android.content.Intent().setData(uri))
+    }
+
+    private fun GitHubPushActivity.owner() =
+        findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.ownerInput)
+
+    private fun GitHubPushActivity.repo() =
+        findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.repoInput)
+
+    private fun GitHubPushActivity.activityResult(key: String, data: android.content.Intent) {
+        val codes = androidx.activity.result.ActivityResultRegistry::class.java.getDeclaredField("mKeyToRc")
+        codes.isAccessible = true
+        val field = androidx.activity.ComponentActivity::class.java.getDeclaredField("mActivityResultRegistry")
+        field.isAccessible = true
+        val registry = field.get(this) as androidx.activity.result.ActivityResultRegistry
+        @Suppress("UNCHECKED_CAST")
+        val map = codes.get(registry) as Map<String, Int>
+        val code = map[key]
+        if (code == null) {
+            fail("No launcher registered as $key")
+            return
+        }
+        registry.dispatchResult(code, android.app.Activity.RESULT_OK, data)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun GitHubPushActivity.deliverImport(key: String, source: File) {
+        findViewById<Button>(R.id.importBackupButton).performClick()
+        val codes = androidx.activity.result.ActivityResultRegistry::class.java.getDeclaredField("mKeyToRc")
+        codes.isAccessible = true
+        val field = androidx.activity.ComponentActivity::class.java.getDeclaredField("mActivityResultRegistry")
+        field.isAccessible = true
+        val registry = field.get(this) as androidx.activity.result.ActivityResultRegistry
+        @Suppress("UNCHECKED_CAST")
+        val map = codes.get(registry) as Map<String, Int>
+        val code = map[key]
+        if (code == null) {
+            fail("No launcher registered as $key")
+            return
+        }
+        registry.dispatchResult(code, android.app.Activity.RESULT_OK, android.content.Intent().setData(android.net.Uri.fromFile(source)))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
     private fun awaitStatus(activity: GitHubPushActivity, part: String) {
         val deadline = System.currentTimeMillis() + 10000
         while (System.currentTimeMillis() < deadline) {
@@ -78,6 +126,50 @@ class KeyTroubleTest {
         assertTrue(
             "and the failure is in the log too",
             AppLog.readAll(context).contains("Key generation failed")
+        )
+    }
+
+    @Test
+    fun `a key half present is treated as no key at all`() {
+        // The private key is there and the public one is not: every place that asks whether there is
+        // a key has to answer no, and the screen has to say so rather than offer a broken key.
+        sshDir.mkdirs()
+        File(sshDir, "id_key").writeText("private only")
+        val activity = create()
+
+        activity.findViewById<Button>(R.id.copyKeyButton).performClick()
+        assertEquals("No public key yet. Generate SSH key first.", activity.status())
+
+        activity.owner().setText("irvan-putra")
+        activity.repo().setText("sapi")
+        // a ZIP is picked first, so the push gets as far as asking for the key
+        val zip = File(context.filesDir, "nothing.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { out ->
+            out.putNextEntry(java.util.zip.ZipEntry("README.md"))
+            out.write("# sapi".toByteArray())
+            out.closeEntry()
+        }
+        activity.deliverZipPick("activity_rq#0", zip)
+        activity.findViewById<Button>(R.id.pushButton).performClick()
+        assertEquals("Generate SSH key first.", activity.status())
+    }
+
+    @Test
+    fun `an import whose backup carries no key keeps the key it has`() {
+        // A backup written without a key, which is what an export does before a key exists.
+        sshDir.mkdirs()
+        File(sshDir, "id_key").writeText("private")
+        File(sshDir, "id_key.pub").writeText("ssh-rsa AAAA kept")
+        val source = File(context.filesDir, "nokey.json")
+        source.writeText("""{"owner":"o","repo":"r","branch":"main","key_type":"RSA"}""")
+        val activity = create()
+
+        activity.findViewById<Button>(R.id.importBackupButton).performClick()
+        activity.deliverImport("activity_rq#2", source)
+
+        assertTrue(
+            "the key on the phone is untouched",
+            File(sshDir, "id_key.pub").readText().contains("kept")
         )
     }
 
