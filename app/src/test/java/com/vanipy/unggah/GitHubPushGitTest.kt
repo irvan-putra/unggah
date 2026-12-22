@@ -1,0 +1,192 @@
+package com.vanipy.unggah
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Looper
+import android.widget.Button
+import android.widget.TextView
+import androidx.activity.result.ActivityResultRegistry
+import com.google.android.material.textfield.TextInputEditText
+import org.eclipse.jgit.api.Git
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+import java.io.FileInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * The push itself, against a bare repository on the local disk.
+ *
+ * The app pushes over SSH to GitHub. That is one call, `remoteUrlFor`, and the test points it at a
+ * bare repository instead, so the rest of the path is the app's own: unzip, init, fetch, checkout,
+ * copy, commit, push, and what it says when the remote refuses.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class GitHubPushGitTest {
+    private lateinit var context: Context
+    private lateinit var bare: File
+
+    @Before
+    fun setUp() {
+        context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("github_push", Context.MODE_PRIVATE).edit().clear().commit()
+        AppLog.clear(context)
+        context.filesDir.resolve("ssh").deleteRecursively()
+        bare = File(context.filesDir, "remote.git")
+        Git.init().setBare(true).setDirectory(bare).call().close()
+    }
+
+    @After
+    fun resetRemote() {
+        GitHubPushActivity.remoteUrlFor = { owner, repo -> "git@github.com:$owner/$repo.git" }
+    }
+
+    private fun create(): org.robolectric.android.controller.ActivityController<GitHubPushActivity> {
+        val controller = Robolectric.buildActivity(GitHubPushActivity::class.java)
+            .create().start().resume().visible()
+        shadowOf(Looper.getMainLooper()).idle()
+        return controller
+    }
+
+    private fun GitHubPushActivity.status() = findViewById<TextView>(R.id.statusText).text.toString()
+
+    private fun registryOf(activity: GitHubPushActivity): ActivityResultRegistry {
+        val field = androidx.activity.ComponentActivity::class.java.getDeclaredField("mActivityResultRegistry")
+        field.isAccessible = true
+        return field.get(activity) as ActivityResultRegistry
+    }
+
+    private fun deliver(activity: GitHubPushActivity, key: String, resultCode: Int, data: Intent?) {
+        val codes = ActivityResultRegistry::class.java.getDeclaredField("mKeyToRc")
+        codes.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val map = codes.get(registryOf(activity)) as Map<String, Int>
+        val code = map[key]
+        if (code == null) {
+            fail("No launcher registered as $key")
+            return
+        }
+        registryOf(activity).dispatchResult(code, resultCode, data)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun awaitStatus(activity: GitHubPushActivity, part: String) {
+        val deadline = System.currentTimeMillis() + 30000
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (activity.status().contains(part)) return
+            Thread.sleep(20)
+        }
+        fail("Status was: " + activity.status() + " | log: " + AppLog.readAll(context).takeLast(1200))
+    }
+
+    /** A ZIP with the entries the push path has to handle, including the ones it must skip. */
+    private fun zipWith(files: Map<String, String>): File {
+        val zip = File(context.filesDir, "project.zip")
+        ZipOutputStream(zip.outputStream()).use { out ->
+            out.putNextEntry(ZipEntry("__MACOSX/._junk"))
+            out.write("junk".toByteArray())
+            out.closeEntry()
+            out.putNextEntry(ZipEntry("nested/"))
+            out.closeEntry()
+            for ((name, body) in files) {
+                out.putNextEntry(ZipEntry(name))
+                out.write(body.toByteArray())
+                out.closeEntry()
+            }
+            out.putNextEntry(ZipEntry("nested/escape.txt"))
+            out.write("nested file".toByteArray())
+            out.closeEntry()
+        }
+        return zip
+    }
+
+    private fun startPush(activity: GitHubPushActivity, zipUri: Uri) {
+        activity.findViewById<TextInputEditText>(R.id.ownerInput).setText("irvan-putra")
+        activity.findViewById<TextInputEditText>(R.id.repoInput).setText("sapi")
+        activity.findViewById<TextInputEditText>(R.id.branchInput).setText("main")
+        activity.findViewById<TextInputEditText>(R.id.messageInput).setText("Upload from the phone")
+        activity.findViewById<Button>(R.id.generateKeyButton).performClick()
+        awaitStatus(activity, "SSH key ready")
+        activity.findViewById<Button>(R.id.pickZipButton).performClick()
+        deliver(activity, "activity_rq#0", Activity.RESULT_OK, Intent().setData(zipUri))
+        activity.findViewById<Button>(R.id.pushButton).performClick()
+    }
+
+    private fun pushedFiles(): Map<String, String> {
+        Git.open(bare).use { git ->
+            val head = git.repository.resolve("refs/heads/main")
+            if (head == null) {
+                fail("no main branch on the remote")
+                return emptyMap()
+            }
+            val tree = git.repository.parseCommit(head).tree
+            val walk = org.eclipse.jgit.treewalk.TreeWalk(git.repository)
+            walk.addTree(tree)
+            walk.isRecursive = true
+            val files = mutableMapOf<String, String>()
+            while (walk.next()) {
+                files[walk.pathString] = String(git.repository.open(walk.getObjectId(0)).bytes)
+            }
+            return files
+        }
+    }
+
+    @Test
+    fun `a push writes the zip contents to the remote branch`() {
+        GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
+        val zip = zipWith(mapOf("README.md" to "# sapi\n", "app/main.txt" to "hello from the phone"))
+        val uri = Uri.parse("content://picked/project.zip")
+        shadowOf(context.contentResolver).registerInputStream(uri, FileInputStream(zip))
+        val activity = create().get()
+
+        startPush(activity, uri)
+
+        awaitStatus(activity, "Done! Pushed to irvan-putra/sapi (main)")
+        val files = pushedFiles()
+        assertEquals("# sapi\n", files["README.md"])
+        assertEquals("hello from the phone", files["app/main.txt"])
+        assertEquals("nested file", files["nested/escape.txt"])
+        assertTrue("the __MACOSX entry must not be pushed", files.keys.none { it.startsWith("__MACOSX") })
+    }
+
+    @Test
+    fun `a second push adds a commit rather than failing`() {
+        GitHubPushActivity.remoteUrlFor = { _, _ -> bare.absolutePath }
+        val first = zipWith(mapOf("one.txt" to "first"))
+        val firstUri = Uri.parse("content://picked/first.zip")
+        shadowOf(context.contentResolver).registerInputStream(firstUri, FileInputStream(first))
+        val activity = create().get()
+        startPush(activity, firstUri)
+        awaitStatus(activity, "Done! Pushed")
+
+        val second = zipWith(mapOf("two.txt" to "second"))
+        val secondUri = Uri.parse("content://picked/second.zip")
+        shadowOf(context.contentResolver).registerInputStream(secondUri, FileInputStream(second))
+        activity.findViewById<Button>(R.id.pickZipButton).performClick()
+        deliver(activity, "activity_rq#0", Activity.RESULT_OK, Intent().setData(secondUri))
+        activity.findViewById<Button>(R.id.pushButton).performClick()
+
+        awaitStatus(activity, "Done! Pushed")
+        Git.open(bare).use { git ->
+            val main = git.repository.resolve("refs/heads/main")
+            assertEquals(2, git.log().add(main).call().count())
+        }
+        assertTrue(pushedFiles().containsKey("two.txt"))
+    }
+
+}

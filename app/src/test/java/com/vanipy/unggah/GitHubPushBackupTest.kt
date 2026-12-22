@@ -120,6 +120,29 @@ class GitHubPushBackupTest {
     }
 
     @Test
+    fun `an export the resolver cannot open says so and writes nothing`() {
+        // The seam answers with no stream, which is what a picker that lost its grant looks like.
+        GitHubPushActivity.openOutputStreamFor = { _, _ -> null }
+        try {
+            val activity = create().get()
+
+            activity.findViewById<Button>(R.id.exportBackupButton).performClick()
+            deliver(
+                activity,
+                "activity_rq#1",
+                Activity.RESULT_OK,
+                Intent().setData(Uri.parse("content://export/gone.json"))
+            )
+
+            awaitStatus(activity, "Export failed: Unable to write backup file.")
+        } finally {
+            GitHubPushActivity.openOutputStreamFor = { context, uri ->
+                context.contentResolver.openOutputStream(uri)
+            }
+        }
+    }
+
+    @Test
     fun `a cancelled export does nothing`() {
         val activity = create().get()
 

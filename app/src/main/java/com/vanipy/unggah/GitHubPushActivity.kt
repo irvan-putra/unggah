@@ -80,7 +80,7 @@ class GitHubPushActivity : AppCompatActivity() {
                     // Make sure the latest UI values are persisted before exporting.
                     saveUiToPrefs()
                     val json = buildBackupJson()
-                    contentResolver.openOutputStream(uri)?.use { out ->
+                    openOutputStreamFor(this@GitHubPushActivity, uri)?.use { out ->
                         out.write(json.toByteArray(Charsets.UTF_8))
                     } ?: throw IOException("Unable to write backup file.")
                 }
@@ -255,6 +255,22 @@ class GitHubPushActivity : AppCompatActivity() {
                     stopPushRocket(pushRocket)
                 }
             }
+        }
+    }
+
+    companion object {
+        /**
+         * Test seam: where a push goes. The app ships the GitHub SSH URL; a JVM test points this at
+         * a bare repository on the local disk, so the push path runs for real without a network.
+         */
+        var remoteUrlFor: (String, String) -> String = { owner, repo -> "git@github.com:$owner/$repo.git" }
+
+        /**
+         * Test seam: how an export opens its destination. The app asks the content resolver; a JVM
+         * test can answer with a stream, or with none, which is the case the export has to refuse.
+         */
+        var openOutputStreamFor: (Context, Uri) -> java.io.OutputStream? = { context, uri ->
+            context.contentResolver.openOutputStream(uri)
         }
     }
 
@@ -438,7 +454,7 @@ class GitHubPushActivity : AppCompatActivity() {
         // causing errors like "IllegalArgumentException: No user home".
         ensureJGitUserHome()
 
-        val remoteUrl = "git@github.com:$owner/$repo.git"
+        val remoteUrl = remoteUrlFor(owner, repo)
 
         val sshFactory = object : JschConfigSessionFactory() {
             override fun configure(hc: OpenSshConfig.Host?, session: Session) {
