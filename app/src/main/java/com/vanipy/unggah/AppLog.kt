@@ -49,16 +49,12 @@ object AppLog {
 
     @Synchronized
     fun clear(context: Context) {
-        try {
-            val f = file(context)
-            if (f.exists()) f.delete()
-        } catch (_: Exception) {
-            // ignore
-        }
+        val f = file(context)
+        if (f.exists()) f.delete()
     }
 
     private fun trimIfNeeded(f: File) {
-        if (!f.exists()) return
+        // A file that is not there has length 0, so it needs no separate check.
         val len = f.length()
         if (len <= MAX_BYTES) return
         // Keep the last MAX_BYTES by truncating the beginning.

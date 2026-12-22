@@ -22,9 +22,9 @@ class MainActivity : AppCompatActivity() {
 
         // Traveling rocket animation 🚀
         val rocket = findViewById<ImageView>(R.id.rocket)
-        val parent = rocket.parent as? android.view.View
+        val parent = rocket.parent as android.view.View
         rocket.post {
-            val parentWidth = parent?.width ?: return@post
+            val parentWidth = parent.width
             val startX = -rocket.width.toFloat()
             val endX = (parentWidth + rocket.width).toFloat()
 
