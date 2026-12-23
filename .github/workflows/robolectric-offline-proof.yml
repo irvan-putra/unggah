@@ -1,0 +1,67 @@
+name: Robolectric offline proof
+
+# Starts without a restored Gradle cache, warms Robolectric through Google's Maven
+# Central mirror, then proves tests pass offline with no Maven Robolectric jars left.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          validate-wrappers: false
+          cache-disabled: true
+      - name: Show the Robolectric repository in use
+        run: grep -n "robolectric.dependency" app/build.gradle.kts
+      - name: Warm the Robolectric artifacts (online)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:testDebugUnitTest
+      - name: Build the offline bundle
+        run: python3 tools/bundle_robolectric.py --out build/robolectric-bundle
+      - name: Drop the local Maven copy of the framework jars
+        run: rm -rf ~/.m2/repository/org/robolectric
+      - name: Run all tests with no network
+        run: |
+          GRADLE_BIN="$PWD/gradlew"
+          echo "Gradle wrapper: $GRADLE_BIN"
+          export GRADLE_USER_HOME="$HOME/.gradle"
+          if unshare -rn true 2>/dev/null; then
+            echo "network namespace: unshare -rn"
+            NET="unshare -rn"
+          elif sudo -n unshare -n true 2>/dev/null; then
+            echo "network namespace: sudo unshare -n"
+            NET="sudo -E unshare -n"
+          else
+            echo "no network namespace available: running with Gradle --offline only"
+            NET=""
+          fi
+          $NET sh -c 'ip link set lo up 2>/dev/null; echo "interfaces:"; cat /proc/net/dev; "$1" --no-daemon --offline -g "$GRADLE_USER_HOME" -ProbolectricBundleDir=build/robolectric-bundle :app:testDebugUnitTest' sh "$GRADLE_BIN"
+      - name: Summarise the test results
+        if: always()
+        run: |
+          grep -h -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' \
+            app/build/test-results/testDebugUnitTest/*.xml \
+            | awk -F'"' '{t+=$2; s+=$4; f+=$6; e+=$8} END {print "tests=" t, "skipped=" s, "failures=" f, "errors=" e}'
+      - name: Prove nothing was fetched
+        if: always()
+        run: |
+          left=$(find ~/.m2/repository/org/robolectric -name '*.jar' 2>/dev/null | wc -l)
+          echo "jars in ~/.m2/repository/org/robolectric after the offline run: $left"
+          test "$left" -eq 0
+      - name: List the bundle
+        if: always()
+        run: cat build/robolectric-bundle.manifest.txt

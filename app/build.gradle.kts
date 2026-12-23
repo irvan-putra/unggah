@@ -80,6 +80,20 @@ android {
                     setIncludeNoLocationClasses(true)
                     setExcludes(listOf("jdk.internal.*"))
                 }
+                // Robolectric fetches framework jars at test time; use Google's mirror and
+                // support an offline bundle built from artifacts this build resolved.
+                it.systemProperty("robolectric.dependency.repo.id", "central-mirror")
+                it.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://maven-central.storage-download.googleapis.com/maven2",
+                )
+                val bundle = project.findProperty("robolectricBundleDir") as String?
+                if (bundle != null) {
+                    it.systemProperty(
+                        "robolectric.dependency.dir",
+                        rootProject.file(bundle).absolutePath,
+                    )
+                }
             }
         }
     }

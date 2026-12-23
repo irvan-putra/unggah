@@ -24,6 +24,10 @@ jobs:
           # Hackathon shortcut: our wrapper jar isn't on Gradle's allowlist, so disable validation.
           # (Long-term fix: regenerate the wrapper with `./gradlew wrapper` on a machine with network access.)
           validate-wrappers: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle.properties') }}
 
       - name: Ensure Gradle wrapper is executable
         run: chmod +x ./gradlew
