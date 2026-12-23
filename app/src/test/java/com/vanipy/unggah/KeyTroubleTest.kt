@@ -30,9 +30,11 @@ import java.io.File
 class KeyTroubleTest {
     private lateinit var context: Context
     private lateinit var sshDir: File
+    private val realOpenFileOutput = GitHubPushActivity.openFileOutput
 
     @Before
     fun setUp() {
+        GitHubPushActivity.openFileOutput = realOpenFileOutput
         context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("github_push", Context.MODE_PRIVATE).edit().clear().commit()
         AppLog.clear(context)
@@ -43,6 +45,7 @@ class KeyTroubleTest {
     @After
     fun unlock() {
         sshDir.setWritable(true, true)
+        GitHubPushActivity.openFileOutput = realOpenFileOutput
     }
 
     private fun create(): GitHubPushActivity {
@@ -119,10 +122,10 @@ class KeyTroubleTest {
 
     @Test
     fun `a key that cannot be written says so instead of showing nothing`() {
-        // The directory is there and cannot be written, which is what a full or locked profile
-        // looks like to the app.
+        // Inject a storage failure instead of relying on host filesystem permissions, which differ
+        // between a normal runner and a root network-namespace proof.
         sshDir.mkdirs()
-        assertTrue("the test can take the directory away", sshDir.setWritable(false, true))
+        GitHubPushActivity.openFileOutput = { throw java.io.IOException("simulated storage write failure") }
         val activity = create()
 
         activity.findViewById<Button>(R.id.generateKeyButton).performClick()
