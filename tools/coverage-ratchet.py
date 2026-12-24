@@ -23,6 +23,16 @@ has to go - and it is meant to be used by hand, with the deletion in the same co
 `--print-baseline` writes nothing and prints the JSON, for the run that has to hand the numbers
 back to a person.
 
+Re-recording after the ruler changes
+------------------------------------
+There is one case where the numbers legitimately fall: the instrumenter changed. JaCoCo 0.8.16
+filters compiler-generated synthetic members that 0.8.12 counted, so the same tests against the
+same code produce a smaller instruction count, and the ratchet reads that as a regression nobody
+can fix. `--re-record --why "<what changed>"` rewrites the baseline wholesale for that case. It
+refuses without a reason, refuses a baseline that is not fully covered, and prints every figure
+that moved, per measure and per file, so the log carries the evidence that the ruler changed
+rather than the tests. It is never the answer to a real drop: that is what a test is for.
+
 Both counters, the same way
 ---------------------------
 Lines are not the whole story: a file can keep every line covered while losing the branches inside
@@ -166,6 +176,8 @@ def main():
     ap.add_argument("--baseline", default=DEFAULT_BASELINE)
     ap.add_argument("--update", action="store_true")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--re-record", action="store_true")
+    ap.add_argument("--why", default="")
     ap.add_argument("--print-baseline", action="store_true")
     args = ap.parse_args()
 
@@ -184,6 +196,50 @@ def main():
 
     if args.print_baseline:
         sys.stdout.write(baseline_json(covered, totals))
+        return 0
+
+    if args.re_record:
+        reason = " ".join(args.why.split())
+        if not reason:
+            print(
+                "--re-record needs --why: say what changed in the instrumenter, so the log "
+                "carries why the numbers moved and not only that they did"
+            )
+            return 1
+        short = shortfalls(totals)
+        if short:
+            print("refusing to re-record a baseline that is not fully covered:")
+            for message in short:
+                print("  " + message)
+            return 1
+        try:
+            with open(args.baseline) as fh:
+                old = json.load(fh)
+        except FileNotFoundError:
+            old = {"totals": {}, "files": {}}
+        old_totals = old.get("totals", {})
+        old_files = old.get("files", {})
+        moves = []
+        for _, label in MEASURES:
+            for name, value in sorted(covered[label].items()):
+                was = old_files.get(label, {}).get(name)
+                if was is not None and was != value:
+                    moves.append(f"{name}: {was} -> {value} covered {label}")
+            was_total = old_totals.get(label)
+            if was_total is not None and was_total != totals[label][1]:
+                moves.append(f"total: {was_total} -> {totals[label][1]} covered {label}")
+        with open(args.baseline, "w") as fh:
+            fh.write(baseline_json(covered, totals))
+        print("re-recorded because: " + reason)
+        for message in moves:
+            print("  " + message)
+        print(
+            "baseline written: "
+            + ", ".join(
+                f"{totals[label][1]}/{sum(totals[label])} {label}" for _, label in MEASURES
+            )
+            + f", {len(covered['lines'])} files"
+        )
         return 0
 
     if args.update:

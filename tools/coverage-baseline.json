@@ -1,16 +1,16 @@
 {
  "totals": {
-  "instructions": 3400,
+  "instructions": 3171,
   "branches": 184,
   "functions": 119,
   "lines": 512
  },
  "files": {
   "instructions": {
-   "com/vanipy/unggah/AppLog.kt": 155,
-   "com/vanipy/unggah/GitHubPushActivity.kt": 2971,
-   "com/vanipy/unggah/LogHistoryActivity.kt": 162,
-   "com/vanipy/unggah/MainActivity.kt": 112
+   "com/vanipy/unggah/AppLog.kt": 124,
+   "com/vanipy/unggah/GitHubPushActivity.kt": 2803,
+   "com/vanipy/unggah/LogHistoryActivity.kt": 138,
+   "com/vanipy/unggah/MainActivity.kt": 106
   },
   "branches": {
    "com/vanipy/unggah/AppLog.kt": 6,
