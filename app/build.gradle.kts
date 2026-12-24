@@ -143,7 +143,7 @@ tasks.withType<Test>().configureEach {
 // than a guessed single path: Kotlin puts its output under tmp/kotlin-classes, Java under
 // intermediates/javac. R and BuildConfig are generated from the manifest and resources, not
 // written in this repo, so they are the only classes left out.
-jacoco { toolVersion = "0.8.12" }
+jacoco { toolVersion = "0.8.16" }
 
 val appClasses = files(
     fileTree(layout.buildDirectory.dir("tmp/kotlin-classes/debug")) {
