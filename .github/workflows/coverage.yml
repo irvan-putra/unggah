@@ -74,6 +74,7 @@ jobs:
           # rejected as non-fast-forward (sapi, 2026-12-26 19:18). Take the remote record,
           # re-apply this run's point (the appender is idempotent on the run id), push again.
           git fetch -q origin main
+          git reset -q --soft origin/main
           git checkout -q origin/main -- coverage-history.json
           python3 tools/coverage_point.py --jacoco "$xml"
           git add coverage-history.json
