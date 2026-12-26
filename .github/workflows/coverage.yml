@@ -16,6 +16,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.sha }}
   cancel-in-progress: false
 
+permissions:
+  contents: write
+
 jobs:
   coverage:
     runs-on: ubuntu-latest
@@ -51,3 +54,20 @@ jobs:
           name: coverage-report
           path: app/build/reports/jacoco/jacocoTestReport/
           if-no-files-found: warn
+
+      - name: Record this run's coverage in the repository
+        # Irvan, app chat 2026-12-26 18:52: the history lives where the work does.
+        # One point per run, keyed on the run id, so a re-run of this workflow
+        # cannot duplicate it, and patuh reads this file with no credential.
+        run: |
+          xml=$(find . -name 'jacocoTestReport.xml' -print -quit)
+          test -n "$xml" || { echo "no jacoco report found, so nothing was recorded"; exit 1; }
+          python3 tools/coverage_point.py --jacoco "$xml"
+      - name: Commit the point
+        run: |
+          git config user.name irvan-putra
+          git config user.email irvan.putra@gmail.com
+          git add coverage-history.json
+          if git diff --cached --quiet; then echo "this run is already recorded"; exit 0; fi
+          git commit -m "chore: record this run's coverage (2)"
+          git push
