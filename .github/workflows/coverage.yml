@@ -56,6 +56,9 @@ jobs:
           if-no-files-found: warn
 
       - name: Record this run's coverage in the repository
+        # always(): a repository below its gate is the one whose history matters most, and a
+        # skipped step would leave it with no line at all (found on kemas, 2026-12-26).
+        if: always()
         # Irvan, app chat 2026-12-26 18:52: the history lives where the work does.
         # One point per run, keyed on the run id, so a re-run of this workflow
         # cannot duplicate it, and patuh reads this file with no credential.
@@ -64,6 +67,7 @@ jobs:
           test -n "$xml" || { echo "no jacoco report found, so nothing was recorded"; exit 1; }
           python3 tools/coverage_point.py --jacoco "$xml"
       - name: Commit the point
+        if: always()
         run: |
           git config user.name irvan-putra
           git config user.email irvan.putra@gmail.com
