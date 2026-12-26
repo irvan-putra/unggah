@@ -39,12 +39,14 @@ jobs:
           key: robolectric-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle.properties') }}
       - name: Ensure Gradle wrapper is executable
         run: chmod +x ./gradlew
-      - name: Unit tests under coverage, then the report
-        run: ./gradlew --no-daemon testDebugUnitTest jacocoTestReport
-      # The gate. The baseline in tools/coverage-baseline.json records every file's covered counts
-      # from a run of this workflow, and this step fails the run when any of them drops, when a file
-      # sits at zero, when a measure is not fully covered, or when coverage rose without the baseline
-      # following in the same change.
+      # The tests, then the report, then the gate, each judging what it found. The report used to
+      # ride in the same Gradle invocation as the tests, so a failing suite produced no report at
+      # all and the recorder had nothing to record.
+      - name: Unit tests under coverage
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: The JaCoCo report, whatever the tests did
+        if: always()
+        run: ./gradlew --no-daemon jacocoTestReport
       - name: Coverage gate
         if: always()
         run: python3 tools/coverage-gate.py
