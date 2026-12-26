@@ -56,22 +56,26 @@ jobs:
           if-no-files-found: warn
 
       - name: Record this run's coverage in the repository
-        # always(): a repository below its gate is the one whose history matters most, and a
-        # skipped step would leave it with no line at all (found on kemas, 2026-12-26).
-        if: always()
         # Irvan, app chat 2026-12-26 18:52: the history lives where the work does.
-        # One point per run, keyed on the run id, so a re-run of this workflow
-        # cannot duplicate it, and patuh reads this file with no credential.
+        # One point per run, keyed on the run id, so a re-run cannot duplicate it.
+        # always(): a repository below its gate is the one whose history matters most.
+        if: always()
         run: |
           xml=$(find . -name 'jacocoTestReport.xml' -print -quit)
           test -n "$xml" || { echo "no jacoco report found, so nothing was recorded"; exit 1; }
           python3 tools/coverage_point.py --jacoco "$xml"
-      - name: Commit the point
-        if: always()
-        run: |
           git config user.name irvan-putra
           git config user.email irvan.putra@gmail.com
           git add coverage-history.json
           if git diff --cached --quiet; then echo "this run is already recorded"; exit 0; fi
-          git commit -m "chore: record this run's coverage (2)"
+          git commit -q -m "chore: record this run's coverage (2)"
+          if git push -q; then echo pushed; exit 0; fi
+          # Two runs of the same commit can race for this one file, and the second push is
+          # rejected as non-fast-forward (sapi, 2026-12-26 19:18). Take the remote record,
+          # re-apply this run's point (the appender is idempotent on the run id), push again.
+          git fetch -q origin main
+          git checkout -q origin/main -- coverage-history.json
+          python3 tools/coverage_point.py --jacoco "$xml"
+          git add coverage-history.json
+          git commit -q -m "chore: record this run's coverage (2)" || true
           git push
