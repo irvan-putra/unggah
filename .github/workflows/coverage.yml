@@ -59,7 +59,7 @@ jobs:
         # Irvan, app chat 2026-12-26 18:52: the history lives where the work does.
         # One point per run, keyed on the run id, so a re-run cannot duplicate it.
         # always(): a repository below its gate is the one whose history matters most.
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         run: |
           xml=$(find . -name 'jacocoTestReport.xml' -print -quit)
           test -n "$xml" || { echo "no jacoco report found, so nothing was recorded"; exit 1; }
