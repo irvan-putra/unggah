@@ -145,6 +145,25 @@ tasks.withType<Test>().configureEach {
 // written in this repo, so they are the only classes left out.
 jacoco { toolVersion = "0.8.16" }
 
+// The tooling comes from cacah, our fork of JaCoCo, pinned to the tag v0.8.17-cacah.9 so the
+// version a measurement came from can be read back later. It differs from upstream only in three
+// filters for bytecode the Kotlin and Compose compilers write and no call site can reach; nothing
+// of ours is excluded. https://github.com/irvan-putra/cacah
+//
+// The agent stays on upstream. Filtering happens when the report is built, in core and report; the
+// agent only records probes and applies no filter. The agent cacah publishes on JitPack does not
+// instrument this app's own classes - the exec comes back with the library classes and none of
+// com.vanipy - so pinning it empties the measurement while the build stays green.
+configurations.configureEach {
+    if (name.startsWith("jacoco")) {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.jacoco" && requested.name != "org.jacoco.agent") {
+                useTarget("com.github.irvan-putra.cacah:${requested.name}:v0.8.17-cacah.9")
+            }
+        }
+    }
+}
+
 val appClasses = files(
     fileTree(layout.buildDirectory.dir("tmp/kotlin-classes/debug")) {
         include("com/vanipy/unggah/**")
