@@ -52,9 +52,10 @@ jobs:
       - name: The JaCoCo report, whatever the tests did
         if: always()
         run: ./gradlew --no-daemon jacocoTestReport -x testDebugUnitTest
-      - name: Coverage gate
-        if: always()
-        run: python3 tools/coverage-gate.py
+      # The gate is its own workflow (coverage-gate.yml) and reads the artifact below: the site
+      # deploy waits on this workflow, and coverage is not a deploy blocker (Irvan, 28 December
+      # 2026: "okay 1 and make sure we have similar setup for all repod"). The tests still gate
+      # the deploy; only the threshold moved.
       - uses: actions/upload-artifact@v4
         if: always()
         with:

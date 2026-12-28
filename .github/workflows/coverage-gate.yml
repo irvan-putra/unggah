@@ -1,0 +1,41 @@
+name: coverage gate
+
+# The gate reads the report the coverage workflow kept, and requires 100 on all four measures over
+# everything this repository writes. It is its own workflow so that a figure below 100 shows as a
+# red check without holding the site deploy back (Irvan, 28 December 2026: "okay 1 and make sure we
+# have similar setup for all repod"). What it requires has not changed; where it runs has.
+on:
+  workflow_run:
+    workflows: ["coverage"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: coverage-gate-${{ github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Download the report the coverage run kept
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: coverage-report
+          path: report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Coverage gate
+        run: |
+          test -f report/jacocoTestReport.xml || { echo "no JaCoCo report from the coverage run, so nothing was gated"; exit 1; }
+          python3 tools/coverage-gate.py --report report/jacocoTestReport.xml
