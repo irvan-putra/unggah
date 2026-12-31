@@ -56,3 +56,4 @@ In Android Studio: **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
 ---
 
 Built with AI assistance (Instinct, trae.ai and others). Not everything has been reviewed by Irvan.
+- [Push pill](https://github.com/irvan-putra/unggah/issues/1)
