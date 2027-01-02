@@ -93,4 +93,4 @@ jobs:
         run: |
           xml=$(find . -name 'jacocoTestReport.xml' -print -quit)
           test -n "$xml" || { echo "no jacoco report found, so nothing was recorded"; exit 0; }
-          COVERAGE_ROOT="$PWD" sh ci/record-coverage.sh python3 "$RUNNER_TEMP/coverage_point.py" --jacoco "$xml"
+          COVERAGE_ROOT="$PWD" sh ci/record-coverage.sh python3 "$RUNNER_TEMP/coverage_point.py" --jacoco "$xml" --source-path app/src/main/java
