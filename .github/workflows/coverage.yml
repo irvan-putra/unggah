@@ -51,6 +51,7 @@ jobs:
       # ride in the same Gradle invocation as the tests, so a failing suite produced no report at
       # all and the recorder had nothing to record.
       - name: Unit tests under coverage
+        id: tests
         run: ./gradlew --no-daemon testDebugUnitTest
       - name: Keep the unit test report
         # always(): a failing test is the one whose report matters, and an upload
@@ -104,7 +105,10 @@ jobs:
         # Irvan, app chat 2026-12-26 18:52: the history lives where the work does.
         # One point per run, keyed on the run id, so a re-run cannot duplicate it.
         # always(): a repository below its gate is the one whose history matters most.
-        if: always() && github.event_name != 'pull_request'
+        # The tests passing is a condition of recording (patuh#76): a run whose unit tests failed
+        # measures what the failure left behind, and a point from it is a figure the ratchet then
+        # holds this repository to. The gate and the floor still run whatever happened.
+        if: always() && github.event_name != 'pull_request' && steps.tests.outcome == 'success'
         run: |
           xml=$(find . -name 'jacocoTestReport.xml' -print -quit)
           test -n "$xml" || { echo "no jacoco report found, so nothing was recorded"; exit 0; }
